@@ -15,6 +15,7 @@
     type TrackedName,
   } from './highlighting'
   import { replaceSelectedWord } from './dictionary'
+  import { clampZoom, formatZoom, loadZoom, saveZoom, stepZoom, zoomShortcut, ZOOM_MAX, ZOOM_MIN } from './zoom'
   import { STATUS_LABELS, type Card, type Scene, type Status } from './types'
 
   let { id, refresh }: { id: string; refresh: () => Promise<void> } = $props()
@@ -23,6 +24,8 @@
   let version = $state(0) // force la recréation de l'éditeur quand le texte est remplacé
   let detailsOpen = $state(false)
   let versionsOpen = $state(false)
+  /** Zoom de la zone d'écriture (1 = 100 %), mémorisé d'une session à l'autre. */
+  let zoom = $state(loadZoom())
   let saved = $state(true)
   let editor: TiptapEditor | undefined
   let snapshotTaken = false
@@ -209,11 +212,37 @@
     appState.sceneStats = null
     if (appState.replaceSelection === replaceSelection) appState.replaceSelection = null
   })
+
+  function setZoom(value: number) {
+    zoom = clampZoom(value)
+    saveZoom(zoom)
+  }
+
+  // Ctrl + / Ctrl - / Ctrl 0, où que soit le focus (la vue web n'a pas de zoom à elle).
+  function zoomKeys(e: KeyboardEvent) {
+    const action = zoomShortcut(e)
+    if (!action) return
+    e.preventDefault()
+    setZoom(action === 'reset' ? 1 : stepZoom(zoom, action === 'in' ? 1 : -1))
+  }
+
+  // Ctrl + molette sur le texte. L'écouteur doit être actif (non passif) pour bloquer le défilement.
+  function zoomWheel(node: HTMLElement) {
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return
+      e.preventDefault()
+      setZoom(stepZoom(zoom, e.deltaY < 0 ? 1 : -1))
+    }
+    node.addEventListener('wheel', onWheel, { passive: false })
+    return () => node.removeEventListener('wheel', onWheel)
+  }
 </script>
+
+<svelte:window onkeydown={zoomKeys} />
 
 {#if scene}
   <div class={["scene", { "with-versions": versionsOpen }]}>
-    <article class="sheet">
+    <article class="sheet" style:--writing-zoom={zoom}>
       <header>
         <input
           class="title"
@@ -236,6 +265,11 @@
             Corriger la typographie
           </button>
           <button class="link" onclick={() => { save.now(); versionsOpen = !versionsOpen }}>Versions</button>
+          <span class="zoom" role="group" aria-label="Zoom du texte">
+            <button class="icon" title="Réduire le texte (Ctrl −)" disabled={zoom <= ZOOM_MIN} onclick={() => setZoom(stepZoom(zoom, -1))}>−</button>
+            <button class="link zoom-level" title="Revenir à 100 % (Ctrl 0)" onclick={() => setZoom(1)}>{formatZoom(zoom)}</button>
+            <button class="icon" title="Agrandir le texte (Ctrl +)" disabled={zoom >= ZOOM_MAX} onclick={() => setZoom(stepZoom(zoom, 1))}>+</button>
+          </span>
           <span class="save-status">{saved ? 'Enregistré' : 'Modifications…'}</span>
         </div>
         {#if detailsOpen}
@@ -258,7 +292,7 @@
       </header>
 
       <!-- Les interactions clavier restent celles de l'éditeur ; la souris ajoute l'aperçu des fiches. -->
-      <div class="text-area" role="presentation" onmouseover={hover} onmouseout={leave} onclick={click} onfocus={() => {}} onblur={() => {}}>
+      <div class="text-area" role="presentation" {@attach zoomWheel} onmouseover={hover} onmouseout={leave} onclick={click} onfocus={() => {}} onblur={() => {}}>
         {#key version}
           <Editor
             content={scene.text}
@@ -306,14 +340,15 @@
   }
   .sheet {
     width: 100%;
-    max-width: 42rem;
+    /* La page s'élargit avec le zoom : la longueur des lignes (en caractères) reste la même. */
+    max-width: calc(42rem * var(--writing-zoom, 1));
     margin: 0 auto;
     padding: 2.5rem 2rem 30vh;
   }
   .title {
     width: 100%;
     font-family: var(--font-text);
-    font-size: 1.9rem;
+    font-size: calc(1.9rem * var(--writing-zoom, 1));
     border: none;
     background: none;
     padding: 0;
@@ -326,6 +361,19 @@
     margin: 0.6rem 0 1.8rem;
     font-size: 0.85rem;
     flex-wrap: wrap;
+  }
+  .text-area :global(.prose) {
+    font-size: calc(1.15rem * var(--writing-zoom, 1));
+  }
+  .zoom {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.1rem;
+  }
+  .zoom-level {
+    min-width: 3.2rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
   .save-status {
     margin-left: auto;
