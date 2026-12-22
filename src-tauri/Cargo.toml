@@ -3,6 +3,7 @@ name = "skrivagner"
 version = "0.1.0"
 description = "Éditeur pour l'écriture de romans en français"
 edition = "2024"
+license = "GPL-3.0-or-later"
 rust-version = "1.94"
 
 [lib]

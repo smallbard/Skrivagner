@@ -90,3 +90,8 @@ SKRIVAGNER_GRAMMALECTE_DOSSIER=~/.local/share/grammalecte \
   cargo test -p skrivagner-core lancement -- --ignored     # lancement et arrêt complet
 npm run check                   # types Svelte/TypeScript
 ```
+
+## Licence
+
+Skrivagner est un logiciel libre, distribué sous la licence publique générale GNU, version 3
+ou (à votre choix) toute version ultérieure (GPL-3.0-or-later). Voir le fichier [LICENSE](LICENSE).
