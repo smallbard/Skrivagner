@@ -8,6 +8,8 @@ import type {
   CardType,
   CardView,
   ChapterView,
+  DictionaryEntry,
+  DictionaryStatus,
   ExportFormat,
   Issue,
   LocalSettings,
@@ -19,6 +21,7 @@ import type {
   Snapshot,
   SnapshotView,
   Stats,
+  Synonyms,
 } from './types'
 
 export const api = {
@@ -77,6 +80,12 @@ export const api = {
     sceneText: string,
     selection: string | null,
   ) => invoke<AiReply>('ask_ai', { request, action, sceneTitle, sceneText, selection }),
+
+  synonyms: (word: string) => invoke<Synonyms>('synonyms', { word }),
+  define: (word: string) => invoke<DictionaryEntry[]>('define', { word }),
+  dictionaryStatus: () => invoke<DictionaryStatus>('dictionary_status'),
+  installDictionary: () => invoke<DictionaryStatus>('install_dictionary'),
+  removeDictionary: () => invoke<void>('remove_dictionary'),
 }
 
 /** Retarde un appel jusqu'à ce que les appels cessent pendant `ms` millisecondes. */

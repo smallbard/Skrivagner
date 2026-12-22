@@ -159,6 +159,58 @@ export interface Issue {
 
 export type ExportFormat = 'docx' | 'manuscript' | 'epub' | 'pdf' | 'markdown'
 
+// -- Synonymes (Grammalecte) et dictionnaire (Wiktionnaire) ------------------
+
+export interface SynonymGroup {
+  lemma: string
+  category: string
+  words: string[]
+}
+
+export interface Synonyms {
+  word: string
+  lemmas: string[]
+  groups: SynonymGroup[]
+}
+
+export interface Example {
+  text: string
+  source: string | null
+}
+
+export interface Sense {
+  glosses: string[]
+  tags: string[]
+  examples: Example[]
+  form_of: string[]
+}
+
+export interface DictionaryEntry {
+  word: string
+  /** Mot demandé dont cette entrée est le lemme, quand on a suivi une forme fléchie. */
+  lemma_of: string | null
+  pos: string
+  pos_title: string
+  ipa: string | null
+  gender: string | null
+  etymology: string | null
+  senses: Sense[]
+}
+
+export interface DictionaryStatus {
+  installed: boolean
+  entries: number
+  installed_at: string | null
+  size_bytes: number
+  source_url: string
+}
+
+/** Charge de l'événement `dictionary-progress`. */
+export interface DictionaryProgress {
+  phase: 'download' | 'import'
+  done: number
+  total: number | null
+}
 
 export type View = 'writing' | 'board' | 'timeline'
 

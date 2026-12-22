@@ -14,6 +14,7 @@
     removeIssue,
     type TrackedName,
   } from './highlighting'
+  import { replaceSelectedWord } from './dictionary'
   import { STATUS_LABELS, type Card, type Scene, type Status } from './types'
 
   let { id, refresh }: { id: string; refresh: () => Promise<void> } = $props()
@@ -105,6 +106,13 @@
     editor = e
     setNames(e, names)
     check.now()
+    appState.replaceSelection = replaceSelection
+  }
+
+  // -- Remplacement par un synonyme (panneau Dictionnaire) ----------------------
+
+  function replaceSelection(expected: string, replacement: string) {
+    return editor ? replaceSelectedWord(editor, expected, replacement) : false
   }
 
   // -- Grammalecte ------------------------------------------------------------
@@ -199,6 +207,7 @@
     if (!saved) save.now()
     appState.scene = null
     appState.sceneStats = null
+    if (appState.replaceSelection === replaceSelection) appState.replaceSelection = null
   })
 </script>
 

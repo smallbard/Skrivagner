@@ -2,6 +2,7 @@
   import { api } from './lib/api'
   import Home from './lib/Home.svelte'
   import Assistant from './lib/Assistant.svelte'
+  import DictionaryPanel from './lib/DictionaryPanel.svelte'
   import CardEditor from './lib/CardEditor.svelte'
   import SceneEditor from './lib/SceneEditor.svelte'
   import Navigator from './lib/Navigator.svelte'
@@ -16,6 +17,7 @@
   let settingsOpen = $state(false)
   let exportMenu = $state(false)
   let exportStatus = $state('')
+  let rightTab = $state<'assistant' | 'dictionary'>('assistant')
 
   api.readSettings().then((r) => {
     appState.settings = r
@@ -144,7 +146,17 @@
 
     <aside class="right">
       <Presence />
-      <Assistant />
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected={rightTab === 'assistant'} class={{ active: rightTab === 'assistant' }} onclick={() => (rightTab = 'assistant')}>Assistant</button>
+        <button role="tab" aria-selected={rightTab === 'dictionary'} class={{ active: rightTab === 'dictionary' }} onclick={() => (rightTab = 'dictionary')}>Dictionnaire</button>
+      </div>
+      <!-- Les deux panneaux restent montés : la conversation de l'assistant n'est pas perdue. -->
+      <div class="tab-panel" role="tabpanel" hidden={rightTab !== 'assistant'}>
+        <Assistant />
+      </div>
+      <div class="tab-panel" role="tabpanel" hidden={rightTab !== 'dictionary'}>
+        <DictionaryPanel active={rightTab === 'dictionary'} openSettings={() => (settingsOpen = true)} />
+      </div>
     </aside>
 
     <footer class="footer">
@@ -260,6 +272,32 @@
     border-left: 1px solid var(--border);
     background: var(--bg-panel);
     min-height: 0;
+  }
+  .tabs {
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    margin-bottom: -0.6rem;
+  }
+  .tabs button {
+    flex: 1;
+    border: none;
+    border-radius: 0;
+    padding: 0.25rem 0.8rem;
+    font-size: 0.85rem;
+  }
+  .tabs button.active {
+    background: var(--selection);
+  }
+  .tab-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .tab-panel[hidden] {
+    display: none;
   }
   .footer {
     grid-area: footer;

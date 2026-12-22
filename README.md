@@ -7,6 +7,8 @@
 - des fiches (personnages, lieux, objets, catégories libres…), dont les noms et alias sont
   **surlignés dans le texte**, avec un aperçu de la fiche au survol ;
 - la typographie française à la frappe, et le correcteur **Grammalecte** ;
+- un **dictionnaire** hors ligne (définitions du Wiktionnaire) et des **synonymes** (thésaurus de
+  Grammalecte), qui suivent le mot sélectionné ; un clic sur un synonyme remplace le mot ;
 - des **instantanés** de chaque scène (automatiques et nommés), comparables et restaurables ;
 - des **exports** PDF (format roman), EPUB, Word, manuscrit aux normes des éditeurs, Markdown ;
 - un assistant IA (Claude, ou un **modèle local** compatible OpenAI) qui relit, vérifie la
@@ -79,6 +81,18 @@ Installation conseillée : extraire l'archive dans `~/.local/share/grammalecte`.
 lancé par Skrivagner utilise deux processus d'analyse et s'arrête avec l'application ; si un
 serveur écoute déjà sur le port réglé, Skrivagner s'en sert au lieu d'en lancer un autre.
 
+## Dictionnaire et synonymes
+
+- **Synonymes** : le thésaurus de Grammalecte, interrogé par un petit script Python fourni avec
+  Skrivagner (`crates/skrivagner-core/src/lexicon.py`). Il suffit que le dossier de Grammalecte
+  soit indiqué dans les Réglages, même si la correction est désactivée. La recherche passe par la
+  forme de base : « mangeait » donne les synonymes de « manger ».
+- **Définitions** : l'extraction du Wiktionnaire français publiée par kaikki.org
+  (https://kaikki.org/frwiktionary/, mise à jour chaque semaine). Dans les Réglages, « Télécharger
+  le Wiktionnaire » récupère le fichier (≈ 720 Mo), garde les entrées françaises et les range dans
+  une base SQLite locale (`~/.local/share/app.skrivagner.editeur/wiktionnaire.sqlite`). Ensuite,
+  tout fonctionne hors ligne. Les données du Wiktionnaire sont sous licence CC BY-SA et GFDL.
+
 ## Tests
 
 ```sh
@@ -88,6 +102,9 @@ SKRIVAGNER_GRAMMALECTE_URL=http://127.0.0.1:8080 \
   cargo test -p skrivagner-core grammalecte -- --ignored   # contre un vrai serveur
 SKRIVAGNER_GRAMMALECTE_DIR=~/.local/share/grammalecte \
   cargo test -p skrivagner-core launch -- --ignored        # lancement et arrêt complet
+SKRIVAGNER_GRAMMALECTE_DIR=~/.local/share/grammalecte \
+  cargo test -p skrivagner-core real_grammalecte -- --ignored   # synonymes réels
+cargo test -p skrivagner-core install_real -- --ignored   # installation complète du Wiktionnaire
 npm run check                   # types Svelte/TypeScript
 ```
 

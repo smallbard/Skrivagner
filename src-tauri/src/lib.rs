@@ -2,13 +2,16 @@
 //! ici, on ne fait que garder le roman ouvert en mémoire et traduire les erreurs.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use skrivagner_core::ai::local::{Local, ServerStatus};
 use skrivagner_core::ai::{AiAction, AiReply, Assistant, Context};
+use skrivagner_core::dictionary::{self, Dictionary, DictionaryEntry, DictionaryStatus};
 use skrivagner_core::export::{self, ExportFormat};
 use skrivagner_core::grammalecte::{self, Grammalecte, Issue};
+use skrivagner_core::lexicon::{Lexicon, Synonyms};
 use skrivagner_core::mentions::{self, Mention};
 use skrivagner_core::project::{Card, CardType, CardView, ChapterView, Scene};
 use skrivagner_core::settings::{LocalSettings, Settings};
@@ -23,6 +26,12 @@ struct AppState {
     settings_path: PathBuf,
     /// Serveur Grammalecte lancé par Skrivagner, arrêté à la fermeture.
     grammalecte_server: Mutex<Option<grammalecte::Server>>,
+    /// Pont vers le thésaurus de Grammalecte, recréé si le dossier change.
+    lexicon: Mutex<Option<Arc<Lexicon>>>,
+    /// Base du dictionnaire : `<app_data_dir>/wiktionnaire.sqlite`.
+    dictionary_path: PathBuf,
+    /// Une seule installation du dictionnaire à la fois.
+    installing: AtomicBool,
 }
 
 type R<T> = Result<T, String>;
@@ -340,6 +349,73 @@ fn start_grammalecte(state: &AppState) {
     }
 }
 
+// -- Synonymes et dictionnaire ----------------------------------------------
+
+/// Synonymes du mot et de ses lemmes, par le thésaurus de Grammalecte (même si la
+/// correction est désactivée : seul le dossier d'installation compte).
+#[tauri::command]
+async fn synonyms(state: State<'_, AppState>, word: String) -> R<Synonyms> {
+    let folder = state.settings().grammalecte.folder.unwrap_or_default();
+    let folder = folder.trim();
+    if folder.is_empty() {
+        return Err(
+            "Indiquez le dossier de Grammalecte dans les Réglages pour les synonymes.".into(),
+        );
+    }
+    let lexicon = {
+        let mut guard = state.lexicon.lock().map_err(|e| e.to_string())?;
+        match guard.as_ref() {
+            Some(l) if l.folder() == std::path::Path::new(folder) => l.clone(),
+            // Abandonner l'ancien pont arrête son processus Python.
+            _ => guard.insert(Arc::new(Lexicon::new(folder))).clone(),
+        }
+    };
+    // Le premier appel charge Grammalecte (une seconde ou deux) : hors du fil principal.
+    tauri::async_runtime::spawn_blocking(move || lexicon.synonyms(&word))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Définitions du mot (liste vide si rien) ; erreur si le dictionnaire n'est pas installé.
+#[tauri::command]
+async fn define(state: State<'_, AppState>, word: String) -> R<Vec<DictionaryEntry>> {
+    let path = state.dictionary_path.clone();
+    tauri::async_runtime::spawn_blocking(move || Dictionary::open(&path)?.lookup(&word))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn dictionary_status(state: State<AppState>) -> DictionaryStatus {
+    dictionary::status(&state.dictionary_path)
+}
+
+/// Télécharge et importe le Wiktionnaire ; la progression arrive par l'événement
+/// `dictionary-progress`.
+#[tauri::command]
+async fn install_dictionary(app: AppHandle, state: State<'_, AppState>) -> R<DictionaryStatus> {
+    if state.installing.swap(true, Ordering::SeqCst) {
+        return Err("le dictionnaire est déjà en cours d'installation".into());
+    }
+    let result = dictionary::install(dictionary::SOURCE_URL, &state.dictionary_path, move |p| {
+        let _ = app.emit("dictionary-progress", p);
+    })
+    .await
+    .map_err(|e| e.to_string());
+    state.installing.store(false, Ordering::SeqCst);
+    result
+}
+
+#[tauri::command]
+fn remove_dictionary(state: State<AppState>) -> R<()> {
+    if state.installing.load(Ordering::SeqCst) {
+        return Err("le dictionnaire est en cours d'installation".into());
+    }
+    dictionary::remove(&state.dictionary_path).map_err(|e| e.to_string())
+}
+
 // -- Assistant IA -----------------------------------------------------------
 
 #[derive(Clone, Serialize)]
@@ -400,11 +476,15 @@ pub fn run() {
                 log::warn!("réglages illisibles, valeurs par défaut : {e}");
                 Settings::default()
             });
+            let dictionary_path = app.path().app_data_dir()?.join("wiktionnaire.sqlite");
             let state = AppState {
                 project: Mutex::new(None),
                 settings: Mutex::new(settings),
                 settings_path,
                 grammalecte_server: Mutex::new(None),
+                lexicon: Mutex::new(None),
+                dictionary_path,
+                installing: AtomicBool::new(false),
             };
             start_grammalecte(&state);
             app.manage(state);
@@ -455,15 +535,25 @@ pub fn run() {
             fix_typography,
             mentions,
             ask_ai,
+            synonyms,
+            define,
+            dictionary_status,
+            install_dictionary,
+            remove_dictionary,
         ])
         .build(tauri::generate_context!())
         .expect("impossible de démarrer Skrivagner")
         .run(|app, event| {
             if let RunEvent::Exit = event
                 && let Some(state) = app.try_state::<AppState>()
-                && let Ok(mut s) = state.grammalecte_server.lock()
             {
-                s.take();
+                if let Ok(mut s) = state.grammalecte_server.lock() {
+                    s.take();
+                }
+                // Arrête le processus Python des synonymes (s'il n'est plus utilisé ailleurs).
+                if let Ok(mut l) = state.lexicon.lock() {
+                    l.take();
+                }
             }
         });
 }

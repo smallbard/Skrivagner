@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { open } from '@tauri-apps/plugin-dialog'
+  import { ask, open } from '@tauri-apps/plugin-dialog'
   import { api } from './api'
-  import { appState, reportError } from './state.svelte'
+  import { formatBytes, formatDate } from './dictionary'
+  import { appState, formatNumber, installDictionary, refreshDictionaryStatus, reportError } from './state.svelte'
   import type { Settings } from './types'
 
   let { close }: { close: () => void } = $props()
@@ -12,6 +13,32 @@
   let grammalecteTest = $state('')
 
   api.readSettings().then((x) => (r = x), reportError)
+  refreshDictionaryStatus()
+
+  async function removeDictionary() {
+    const ok = await ask('Supprimer le Wiktionnaire de cet ordinateur ? Il faudra le télécharger de nouveau pour retrouver les définitions.', {
+      title: 'Supprimer le dictionnaire',
+      kind: 'warning',
+    })
+    if (!ok) return
+    try {
+      await api.removeDictionary()
+    } catch (e) {
+      reportError(e)
+    }
+    await refreshDictionaryStatus()
+  }
+
+  const progress = $derived(appState.dictionaryProgress)
+  const progressLabel = $derived.by(() => {
+    if (!progress) return 'Préparation…'
+    if (progress.phase === 'download') {
+      const total = progress.total ? ` sur ${formatBytes(progress.total)}` : ''
+      return `Téléchargement : ${formatBytes(progress.done)}${total}`
+    }
+    const percent = progress.total ? ` ${Math.floor((progress.done / progress.total) * 100)} %` : '…'
+    return `Import des définitions :${percent}`
+  })
 
   async function testAi() {
     if (!r) return
@@ -105,26 +132,64 @@
     <section>
       <h3>Correcteur Grammalecte</h3>
       <label class="checkbox"><input type="checkbox" bind:checked={r.grammalecte.enabled} /> Souligner les fautes d’orthographe et de grammaire</label>
-      {#if r.grammalecte.enabled}
-        <div class="grid">
+      <div class="grid">
+        {#if r.grammalecte.enabled}
           <label for="g-url">Serveur</label>
           <input id="g-url" bind:value={r.grammalecte.url} placeholder="http://127.0.0.1:8080" />
-          <label for="g-folder">Dossier</label>
-          <div class="row">
-            <input id="g-folder" bind:value={r.grammalecte.folder} placeholder="facultatif : Skrivagner lancera alors le serveur" />
-            <button onclick={chooseFolder}>…</button>
-          </div>
+        {/if}
+        <label for="g-folder">Dossier</label>
+        <div class="row">
+          <input id="g-folder" bind:value={r.grammalecte.folder} placeholder="pour les synonymes, et pour que Skrivagner lance le serveur" />
+          <button onclick={chooseFolder}>…</button>
         </div>
-        <p class="help">
-          Grammalecte (grammalecte.net, licence GPL 3) demande Python 3. Téléchargez « Grammalecte pour Python »,
-          décompressez-le et indiquez son dossier ; ou lancez vous-même
-          <code>python3 grammalecte-server.py -ht 127.0.0.1 -p 8080</code>.
-        </p>
+      </div>
+      <p class="help">
+        Grammalecte (grammalecte.net, licence GPL 3) demande Python 3. Téléchargez « Grammalecte pour Python »,
+        décompressez-le et indiquez son dossier ; ou lancez vous-même
+        <code>python3 grammalecte-server.py -ht 127.0.0.1 -p 8080</code>.
+        Son thésaurus fournit les synonymes du panneau Dictionnaire, même si la correction est désactivée.
+      </p>
+      {#if r.grammalecte.enabled}
         <p class="test">
           <button onclick={testGrammalecte}>Tester</button>
           <span>{grammalecteTest}</span>
         </p>
       {/if}
+    </section>
+
+    <section>
+      <h3>Dictionnaire</h3>
+      {#if appState.dictionary?.installed}
+        <p class="status">
+          Wiktionnaire installé{#if appState.dictionary.installed_at} le {formatDate(appState.dictionary.installed_at)}{/if} :
+          {formatNumber(appState.dictionary.entries)} entrées, {formatBytes(appState.dictionary.size_bytes)}.
+        </p>
+      {:else if appState.dictionary}
+        <p class="status">Le Wiktionnaire n’est pas installé : le panneau Dictionnaire n’affiche alors que les synonymes.</p>
+      {/if}
+      <p class="help">
+        Définitions du Wiktionnaire en français (CC BY-SA), extraites par kaikki.org et consultées
+        sans connexion. Le téléchargement pèse environ 720 Mo ; l’import prend ensuite quelques minutes.
+        Ces actions sont immédiates, sans attendre « Enregistrer ».
+      </p>
+      {#if appState.dictionaryInstalling}
+        <div class="progress">
+          {#if progress?.total}
+            <progress value={progress.done} max={progress.total}></progress>
+          {:else}
+            <progress></progress>
+          {/if}
+          <span>{progressLabel}</span>
+        </div>
+      {/if}
+      <p class="test">
+        <button disabled={appState.dictionaryInstalling || !appState.dictionary} onclick={installDictionary}>
+          {appState.dictionary?.installed ? 'Mettre à jour' : 'Télécharger le Wiktionnaire (≈ 720 Mo)'}
+        </button>
+        {#if appState.dictionary?.installed}
+          <button disabled={appState.dictionaryInstalling} onclick={removeDictionary}>Supprimer</button>
+        {/if}
+      </p>
     </section>
 
     <footer>
@@ -209,6 +274,22 @@
   }
   code {
     font-size: 0.8rem;
+  }
+  .status {
+    font-size: 0.9rem;
+    margin: 0.4rem 0 0 1.6rem;
+  }
+  .progress {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    margin: 0.6rem 0 0 1.6rem;
+    font-size: 0.8rem;
+    color: var(--ink-muted);
+  }
+  .progress progress {
+    width: 100%;
+    accent-color: var(--accent);
   }
   footer {
     display: flex;
