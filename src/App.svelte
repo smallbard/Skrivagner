@@ -10,6 +10,8 @@
   import SettingsDialog from './lib/SettingsDialog.svelte'
   import TimelineView from './lib/TimelineView.svelte'
   import BoardView from './lib/BoardView.svelte'
+  import ResizeHandle from './lib/ResizeHandle.svelte'
+  import { clampPanelWidth, loadPanelWidth, savePanelWidth, type Side } from './lib/panels'
   import { save } from '@tauri-apps/plugin-dialog'
   import { appState, formatNumber, reportError } from './lib/state.svelte'
   import type { ExportFormat, ProjectInfo, View } from './lib/types'
@@ -18,6 +20,18 @@
   let exportMenu = $state(false)
   let exportStatus = $state('')
   let rightTab = $state<'assistant' | 'dictionary'>('assistant')
+  let panelWidths = $state({ left: loadPanelWidth('left'), right: loadPanelWidth('right') })
+
+  function resizePanel(side: Side, width: number) {
+    const other = side === 'left' ? panelWidths.right : panelWidths.left
+    panelWidths[side] = clampPanelWidth(side, width, window.innerWidth - other)
+  }
+
+  // Fenêtre rétrécie : les colonnes cèdent la place pour garder la zone d'écriture.
+  function windowResized() {
+    resizePanel('left', panelWidths.left)
+    resizePanel('right', panelWidths.right)
+  }
 
   api.readSettings().then((r) => {
     appState.settings = r
@@ -90,10 +104,12 @@
   const pages = (f: number) => f.toLocaleString('fr-FR', { maximumFractionDigits: 1 })
 </script>
 
+<svelte:window onresize={windowResized} />
+
 {#if !appState.project}
   <Home onOpen={opened} />
 {:else}
-  <div class="workspace">
+  <div class="workspace" style:--left-width="{panelWidths.left}px" style:--right-width="{panelWidths.right}px">
     <header class="header">
       <button class="link" onclick={close} title="Revenir à l’accueil">←</button>
       <strong>{appState.project.title}</strong>
@@ -118,6 +134,7 @@
 
     <aside class="left">
       <Navigator {refresh} />
+      <ResizeHandle side="left" width={panelWidths.left} resize={(w) => resizePanel('left', w)} done={() => savePanelWidth('left', panelWidths.left)} />
     </aside>
 
     <main class="center">
@@ -145,6 +162,7 @@
     </main>
 
     <aside class="right">
+      <ResizeHandle side="right" width={panelWidths.right} resize={(w) => resizePanel('right', w)} done={() => savePanelWidth('right', panelWidths.right)} />
       <Presence />
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected={rightTab === 'assistant'} class={{ active: rightTab === 'assistant' }} onclick={() => (rightTab = 'assistant')}>Assistant</button>
@@ -182,7 +200,7 @@
 <style>
   .workspace {
     display: grid;
-    grid-template-columns: 260px 1fr 320px;
+    grid-template-columns: var(--left-width, 260px) minmax(0, 1fr) var(--right-width, 320px);
     grid-template-rows: auto 1fr auto;
     grid-template-areas:
       'header header header'
@@ -256,6 +274,8 @@
   }
   .left {
     grid-area: left;
+    position: relative;
+    min-width: 0;
     min-height: 0;
   }
   .center {
@@ -265,6 +285,8 @@
   }
   .right {
     grid-area: right;
+    position: relative;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
