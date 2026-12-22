@@ -20,86 +20,85 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::erreur::{Erreur, Resultat};
+use crate::error::{Error, Result};
 
 /// Au-delà, on ne demande plus de suggestions orthographiques (une requête par mot).
-const SUGGESTIONS_MAX: usize = 40;
+const MAX_SUGGESTIONS: usize = 40;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum GenreFaute {
-    Orthographe,
-    Grammaire,
+pub enum IssueKind {
+    Spelling,
+    Grammar,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Faute {
+pub struct Issue {
     /// Index dans les paragraphes envoyés.
-    pub paragraphe: usize,
+    pub paragraph: usize,
     /// Positions en unités UTF-16 dans le paragraphe (comme les chaînes JavaScript).
-    pub debut: usize,
-    pub fin: usize,
-    pub genre: GenreFaute,
+    pub start: usize,
+    pub end: usize,
+    pub kind: IssueKind,
     pub message: String,
     pub suggestions: Vec<String>,
-    pub regle: Option<String>,
+    pub rule: Option<String>,
 }
 
 pub struct Grammalecte {
     http: reqwest::Client,
     url: String,
     /// Mots (en minuscules) à ne jamais signaler comme inconnus : noms des personnages, lieux…
-    ignores: std::collections::HashSet<String>,
+    ignored: std::collections::HashSet<String>,
 }
 
 #[derive(Deserialize)]
-struct ReponseTexte {
+struct TextResponse {
     #[serde(default)]
     error: String,
     #[serde(default)]
-    data: Vec<ParagrapheBrut>,
+    data: Vec<RawParagraph>,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ParagrapheBrut {
+struct RawParagraph {
     #[serde(rename = "iParagraph")]
-    i_paragraph: usize,
+    index: usize,
     #[serde(default, rename = "lGrammarErrors")]
-    grammaire: Vec<FauteGrammaire>,
+    grammar: Vec<GrammarError>,
     #[serde(default, rename = "lSpellingErrors")]
-    orthographe: Vec<FauteOrthographe>,
+    spelling: Vec<SpellingError>,
 }
 
 #[derive(Deserialize)]
-struct FauteGrammaire {
+struct GrammarError {
     #[serde(rename = "nStart")]
-    debut: usize,
+    start: usize,
     #[serde(rename = "nEnd")]
-    fin: usize,
+    end: usize,
     #[serde(default, rename = "sMessage")]
     message: String,
     #[serde(default, rename = "aSuggestions")]
     suggestions: Vec<String>,
     #[serde(default, rename = "sRuleId")]
-    regle: Option<String>,
+    rule: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct FauteOrthographe {
+struct SpellingError {
     #[serde(rename = "nStart")]
-    debut: usize,
+    start: usize,
     #[serde(rename = "nEnd")]
-    fin: usize,
+    end: usize,
     #[serde(default, rename = "sValue")]
-    valeur: String,
+    value: String,
 }
 
 impl Grammalecte {
-    pub fn nouveau(url: &str) -> Resultat<Self> {
+    pub fn new(url: &str) -> Result<Self> {
         let url = url.trim().trim_end_matches('/').to_string();
         if url.is_empty() {
-            return Err(Erreur::Invalide(
+            return Err(Error::Invalid(
                 "l'adresse de Grammalecte n'est pas réglée".into(),
             ));
         }
@@ -107,81 +106,75 @@ impl Grammalecte {
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(60))
             .build()
-            .map_err(|e| Erreur::Invalide(e.to_string()))?;
+            .map_err(|e| Error::Invalid(e.to_string()))?;
         Ok(Self {
             http,
             url,
-            ignores: Default::default(),
+            ignored: Default::default(),
         })
     }
 
     /// Ne signale plus ces mots comme fautes d'orthographe (la casse est ignorée).
-    pub fn ignorer(mut self, mots: impl IntoIterator<Item = String>) -> Self {
-        self.ignores
-            .extend(mots.into_iter().map(|m| m.to_lowercase()));
+    pub fn ignore(mut self, words: impl IntoIterator<Item = String>) -> Self {
+        self.ignored
+            .extend(words.into_iter().map(|w| w.to_lowercase()));
         self
     }
 
-    pub async fn sonder(&self) -> Resultat<()> {
+    pub async fn probe(&self) -> Result<()> {
         let r = self
             .http
             .get(format!("{}/get_options/fr", self.url))
             .send()
             .await
-            .map_err(erreur_transport)?;
+            .map_err(transport_error)?;
         if r.status().is_success() {
             Ok(())
         } else {
-            Err(Erreur::Invalide(format!(
-                "Grammalecte répond {}",
-                r.status()
-            )))
+            Err(Error::Invalid(format!("Grammalecte répond {}", r.status())))
         }
     }
 
-    pub async fn verifier(&self, paragraphes: &[String]) -> Resultat<Vec<Faute>> {
-        if paragraphes.iter().all(|p| p.trim().is_empty()) {
+    pub async fn check(&self, paragraphs: &[String]) -> Result<Vec<Issue>> {
+        if paragraphs.iter().all(|p| p.trim().is_empty()) {
             return Ok(Vec::new());
         }
-        let texte = preparer(paragraphes);
-        let corps = self
+        let text = prepare(paragraphs);
+        let body = self
             .http
             .post(format!("{}/gc_text/fr", self.url))
-            .form(&[("text", texte.as_str())])
+            .form(&[("text", text.as_str())])
             .send()
             .await
-            .map_err(erreur_transport)?
+            .map_err(transport_error)?
             .text()
             .await
-            .map_err(erreur_transport)?;
-        let mut fautes = analyser(&corps, paragraphes)?;
+            .map_err(transport_error)?;
+        let mut issues = parse(&body, paragraphs)?;
         // Ici, `message` contient encore le mot inconnu.
-        fautes.retain(|f| {
-            f.genre != GenreFaute::Orthographe || !self.ignores.contains(&f.message.to_lowercase())
+        issues.retain(|i| {
+            i.kind != IssueKind::Spelling || !self.ignored.contains(&i.message.to_lowercase())
         });
 
         // Suggestions orthographiques, mot par mot (avec un cache pour les répétitions).
         let mut cache: std::collections::HashMap<String, Vec<String>> = Default::default();
-        let mut demandes = 0;
-        for f in fautes
-            .iter_mut()
-            .filter(|f| f.genre == GenreFaute::Orthographe)
-        {
-            let mot = f.message.clone();
-            if let Some(s) = cache.get(&mot) {
-                f.suggestions = s.clone();
-            } else if demandes < SUGGESTIONS_MAX {
-                demandes += 1;
-                let s = self.suggerer(&mot).await.unwrap_or_default();
-                cache.insert(mot, s.clone());
-                f.suggestions = s;
+        let mut requests = 0;
+        for issue in issues.iter_mut().filter(|i| i.kind == IssueKind::Spelling) {
+            let word = issue.message.clone();
+            if let Some(s) = cache.get(&word) {
+                issue.suggestions = s.clone();
+            } else if requests < MAX_SUGGESTIONS {
+                requests += 1;
+                let s = self.suggest(&word).await.unwrap_or_default();
+                cache.insert(word, s.clone());
+                issue.suggestions = s;
             }
-            f.message = format!("Mot inconnu : « {} »", f.message);
+            issue.message = format!("Mot inconnu : « {} »", issue.message);
         }
-        Ok(fautes)
+        Ok(issues)
     }
 
-    async fn suggerer(&self, mot: &str) -> Resultat<Vec<String>> {
+    async fn suggest(&self, word: &str) -> Result<Vec<String>> {
         #[derive(Deserialize)]
         struct S {
             #[serde(default)]
@@ -190,21 +183,21 @@ impl Grammalecte {
         let s: S = self
             .http
             .post(format!("{}/suggest/fr", self.url))
-            .form(&[("token", mot)])
+            .form(&[("token", word)])
             .send()
             .await
-            .map_err(erreur_transport)?
+            .map_err(transport_error)?
             .json()
             .await
-            .map_err(erreur_transport)?;
+            .map_err(transport_error)?;
         Ok(s.suggestions)
     }
 }
 
 /// Un paragraphe ne doit pas contenir de fin de ligne, sinon le serveur le découperait
 /// et les index ne correspondraient plus. Une espace a la même longueur.
-fn preparer(paragraphes: &[String]) -> String {
-    paragraphes
+fn prepare(paragraphs: &[String]) -> String {
+    paragraphs
         .iter()
         .map(|p| p.replace(['\r', '\n'], " "))
         .collect::<Vec<_>>()
@@ -213,86 +206,82 @@ fn preparer(paragraphes: &[String]) -> String {
 
 /// Analyse la réponse de `/gc_text/fr`. Pour les fautes d'orthographe, `message`
 /// contient provisoirement le mot fautif.
-fn analyser(json: &str, paragraphes: &[String]) -> Resultat<Vec<Faute>> {
-    let r: ReponseTexte = serde_json::from_str(json)
-        .map_err(|e| Erreur::Invalide(format!("réponse de Grammalecte illisible : {e}")))?;
+fn parse(json: &str, paragraphs: &[String]) -> Result<Vec<Issue>> {
+    let r: TextResponse = serde_json::from_str(json)
+        .map_err(|e| Error::Invalid(format!("réponse de Grammalecte illisible : {e}")))?;
     if !r.error.is_empty() && r.data.is_empty() {
-        return Err(Erreur::Invalide(format!("Grammalecte : {}", r.error)));
+        return Err(Error::Invalid(format!("Grammalecte : {}", r.error)));
     }
-    let mut fautes = Vec::new();
+    let mut issues = Vec::new();
     for p in r.data {
-        let Some(index) = p.i_paragraph.checked_sub(1) else {
+        let Some(index) = p.index.checked_sub(1) else {
             continue;
         };
-        let Some(texte) = paragraphes.get(index) else {
+        let Some(text) = paragraphs.get(index) else {
             continue;
         };
-        let u16 = |pos: usize| vers_utf16(texte, pos);
-        for g in p.grammaire {
-            fautes.push(Faute {
-                paragraphe: index,
-                debut: u16(g.debut),
-                fin: u16(g.fin),
-                genre: GenreFaute::Grammaire,
+        let u16 = |pos: usize| to_utf16(text, pos);
+        for g in p.grammar {
+            issues.push(Issue {
+                paragraph: index,
+                start: u16(g.start),
+                end: u16(g.end),
+                kind: IssueKind::Grammar,
                 message: g.message,
                 suggestions: g.suggestions,
-                regle: g.regle,
+                rule: g.rule,
             });
         }
-        for o in p.orthographe {
-            fautes.push(Faute {
-                paragraphe: index,
-                debut: u16(o.debut),
-                fin: u16(o.fin),
-                genre: GenreFaute::Orthographe,
-                message: o.valeur,
+        for s in p.spelling {
+            issues.push(Issue {
+                paragraph: index,
+                start: u16(s.start),
+                end: u16(s.end),
+                kind: IssueKind::Spelling,
+                message: s.value,
                 suggestions: Vec::new(),
-                regle: None,
+                rule: None,
             });
         }
     }
-    fautes.sort_by_key(|f| (f.paragraphe, f.debut));
-    Ok(fautes)
+    issues.sort_by_key(|i| (i.paragraph, i.start));
+    Ok(issues)
 }
 
 /// Convertit une position en points de code en position en unités UTF-16.
-fn vers_utf16(texte: &str, points_de_code: usize) -> usize {
-    texte
-        .chars()
-        .take(points_de_code)
-        .map(char::len_utf16)
-        .sum()
+fn to_utf16(text: &str, code_points: usize) -> usize {
+    text.chars().take(code_points).map(char::len_utf16).sum()
 }
 
-fn erreur_transport(e: reqwest::Error) -> Erreur {
+fn transport_error(e: reqwest::Error) -> Error {
     if e.is_connect() {
-        Erreur::Invalide(format!(
+        Error::Invalid(format!(
             "impossible de joindre Grammalecte ({e}). Le serveur est-il lancé ?"
         ))
     } else if e.is_timeout() {
-        Erreur::Invalide("Grammalecte n'a pas répondu à temps".into())
+        Error::Invalid("Grammalecte n'a pas répondu à temps".into())
     } else {
-        Erreur::Invalide(format!("Grammalecte : {e}"))
+        Error::Invalid(format!("Grammalecte : {e}"))
     }
 }
 
 /// Nombre de processus d'analyse : un seul auteur écrit à la fois, et chaque
 /// processus charge ses propres dictionnaires en mémoire.
-const PROCESSUS: u32 = 2;
+const PROCESSES: u32 = 2;
 
 /// Commande pour lancer le serveur à partir du dossier d'installation de Grammalecte
 /// (celui qui contient `grammalecte-server.py`).
-pub fn commande_serveur(dossier: &Path, port: u16) -> std::process::Command {
+pub fn server_command(folder: &Path, port: u16) -> std::process::Command {
     let mut c = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" });
-    c.current_dir(dossier)
-        .arg(dossier.join("grammalecte-server.py"))
+    c.current_dir(folder)
+        .arg(folder.join("grammalecte-server.py"))
         .args([
             "-ht",
             "127.0.0.1",
             "-p",
             &port.to_string(),
             "-mp",
-            &PROCESSUS.to_string(),
+            &PROCESSES.to_string(),
         ]);
     // Le serveur crée des processus d'analyse (multiprocessing) : on le place dans
     // son propre groupe pour pouvoir tous les arrêter ensemble.
@@ -303,35 +292,35 @@ pub fn commande_serveur(dossier: &Path, port: u16) -> std::process::Command {
 
 /// Serveur Grammalecte lancé par l'application, arrêté (avec ses processus
 /// d'analyse) quand la valeur est abandonnée.
-pub struct Serveur {
-    enfant: std::process::Child,
+pub struct Server {
+    child: std::process::Child,
 }
 
-impl Serveur {
-    pub fn lancer(dossier: &Path, port: u16) -> std::io::Result<Self> {
-        Ok(Serveur {
-            enfant: commande_serveur(dossier, port).spawn()?,
+impl Server {
+    pub fn launch(folder: &Path, port: u16) -> std::io::Result<Self> {
+        Ok(Server {
+            child: server_command(folder, port).spawn()?,
         })
     }
 
     pub fn pid(&self) -> u32 {
-        self.enfant.id()
+        self.child.id()
     }
 }
 
-impl Drop for Serveur {
+impl Drop for Server {
     fn drop(&mut self) {
         #[cfg(unix)]
         {
             // Groupe créé par `process_group(0)` : son identifiant est celui du chef.
-            if let Ok(groupe) = i32::try_from(self.enfant.id()) {
+            if let Ok(group) = i32::try_from(self.child.id()) {
                 // SAFETY: simple envoi de signal, sans mémoire partagée.
-                unsafe { libc::kill(-groupe, libc::SIGTERM) };
+                unsafe { libc::kill(-group, libc::SIGTERM) };
             }
         }
         #[cfg(not(unix))]
-        let _ = self.enfant.kill();
-        let _ = self.enfant.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -340,115 +329,109 @@ mod tests {
     use super::*;
 
     // Forme produite par `parseText` de grammalecte-server.py.
-    const REPONSE: &str = r##"{ "program": "grammalecte-fr", "version": "2.3.0", "lang": "fr", "error": "", "data" : [
+    const RESPONSE: &str = r##"{ "program": "grammalecte-fr", "version": "2.3.0", "lang": "fr", "error": "", "data" : [
 {"iParagraph": 2, "lGrammarErrors": [{"nStart": 6, "nEnd": 10, "sLineId": "#1", "sRuleId": "gn_1", "sType": "gn", "aColor": null, "sMessage": "Accord de genre erroné.", "aSuggestions": ["belle"], "URL": ""}], "lSpellingErrors": [{"i": 3, "sType": "WORD", "sValue": "chatt", "nStart": 11, "nEnd": 16}]}
 ]}
 "##;
 
     #[test]
-    fn analyse_et_positions() {
-        let paragraphes = vec![
+    fn parsing_and_positions() {
+        let paragraphs = vec![
             "Tout va bien.".to_string(),
             // L'emoji compte 1 point de code mais 2 unités UTF-16.
             "😀 Une beau chatt.".to_string(),
         ];
-        let f = analyser(REPONSE, &paragraphes).unwrap();
-        assert_eq!(f.len(), 2);
-        assert_eq!((f[0].paragraphe, f[0].debut, f[0].fin), (1, 7, 11));
-        assert_eq!(f[0].genre, GenreFaute::Grammaire);
-        assert_eq!(f[0].suggestions, vec!["belle"]);
-        assert_eq!(f[1].genre, GenreFaute::Orthographe);
-        assert_eq!(f[1].message, "chatt");
-        let utf16: Vec<u16> = paragraphes[1].encode_utf16().collect();
+        let i = parse(RESPONSE, &paragraphs).unwrap();
+        assert_eq!(i.len(), 2);
+        assert_eq!((i[0].paragraph, i[0].start, i[0].end), (1, 7, 11));
+        assert_eq!(i[0].kind, IssueKind::Grammar);
+        assert_eq!(i[0].suggestions, vec!["belle"]);
+        assert_eq!(i[1].kind, IssueKind::Spelling);
+        assert_eq!(i[1].message, "chatt");
+        let utf16: Vec<u16> = paragraphs[1].encode_utf16().collect();
         assert_eq!(
-            String::from_utf16(&utf16[f[1].debut..f[1].fin]).unwrap(),
+            String::from_utf16(&utf16[i[1].start..i[1].end]).unwrap(),
             "chatt"
         );
     }
 
     #[test]
-    fn paragraphes_sans_fin_de_ligne() {
-        let t = preparer(&["a\nb".into(), "c\r".into()]);
+    fn paragraphs_without_line_breaks() {
+        let t = prepare(&["a\nb".into(), "c\r".into()]);
         assert_eq!(t, "a b\nc ");
     }
 
     #[test]
-    fn erreur_serveur() {
-        assert!(analyser(r#"{"error": "Analysis aborted"}"#, &[]).is_err());
+    fn server_error() {
+        assert!(parse(r#"{"error": "Analysis aborted"}"#, &[]).is_err());
     }
 
     /// `SKRIVAGNER_GRAMMALECTE_URL=http://127.0.0.1:8080 cargo test -p skrivagner-core grammalecte -- --ignored`
     #[tokio::test]
     #[ignore]
-    async fn serveur_reel() {
+    async fn real_server() {
         let url = std::env::var("SKRIVAGNER_GRAMMALECTE_URL").expect("SKRIVAGNER_GRAMMALECTE_URL");
-        let g = Grammalecte::nouveau(&url).unwrap();
-        g.sonder().await.unwrap();
+        let g = Grammalecte::new(&url).unwrap();
+        g.probe().await.unwrap();
         let p = vec![
             "Il est parti\u{202F}! Elle disait\u{00A0}: «\u{00A0}viens\u{00A0}».".to_string(),
             "Les chat sont noirs. Il mangeat une pomne.".to_string(),
         ];
-        let fautes = g.verifier(&p).await.unwrap();
-        println!("{fautes:#?}");
+        let issues = g.check(&p).await.unwrap();
+        println!("{issues:#?}");
         assert!(
-            fautes.iter().all(|f| f.paragraphe == 1),
+            issues.iter().all(|i| i.paragraph == 1),
             "typographie correcte signalée à tort"
         );
-        assert!(fautes.iter().any(|f| f.genre == GenreFaute::Orthographe));
+        assert!(issues.iter().any(|i| i.kind == IssueKind::Spelling));
     }
 
     /// Les noms des fiches ne sont pas signalés, mais une vraie coquille l'est toujours.
     #[tokio::test]
     #[ignore]
-    async fn noms_ignores() {
+    async fn ignored_names() {
         let url = std::env::var("SKRIVAGNER_GRAMMALECTE_URL").expect("SKRIVAGNER_GRAMMALECTE_URL");
         let p = vec!["Soazig et Okafor quittèrent Kêr-Is sans instrumetns.".to_string()];
-        let brut = Grammalecte::nouveau(&url)
+        let raw = Grammalecte::new(&url).unwrap().check(&p).await.unwrap();
+        assert!(raw.iter().any(|i| i.message.contains("Soazig")));
+        let issues = Grammalecte::new(&url)
             .unwrap()
-            .verifier(&p)
+            .ignore(["Soazig", "okafor", "Kêr-Is"].map(String::from))
+            .check(&p)
             .await
             .unwrap();
-        assert!(brut.iter().any(|f| f.message.contains("Soazig")));
-        let fautes = Grammalecte::nouveau(&url)
-            .unwrap()
-            .ignorer(["Soazig", "okafor", "Kêr-Is"].map(String::from))
-            .verifier(&p)
-            .await
-            .unwrap();
-        let mots: Vec<&str> = fautes.iter().map(|f| f.message.as_str()).collect();
-        assert_eq!(mots, ["Mot inconnu : « instrumetns »"], "{mots:?}");
+        let words: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
+        assert_eq!(words, ["Mot inconnu : « instrumetns »"], "{words:?}");
     }
 
     /// Lance le serveur depuis son dossier d'installation, attend qu'il réponde,
     /// puis vérifie qu'à l'arrêt aucun processus du groupe ne survit.
-    /// `SKRIVAGNER_GRAMMALECTE_DOSSIER=~/.local/share/grammalecte cargo test -p skrivagner-core lancement -- --ignored`
+    /// `SKRIVAGNER_GRAMMALECTE_DIR=~/.local/share/grammalecte cargo test -p skrivagner-core launch -- --ignored`
     #[cfg(unix)]
     #[tokio::test]
     #[ignore]
-    async fn lancement_et_arret() {
-        let dossier = std::env::var("SKRIVAGNER_GRAMMALECTE_DOSSIER")
-            .expect("SKRIVAGNER_GRAMMALECTE_DOSSIER");
+    async fn launch_and_stop() {
+        let folder =
+            std::env::var("SKRIVAGNER_GRAMMALECTE_DIR").expect("SKRIVAGNER_GRAMMALECTE_DIR");
         let port = 18_473;
-        let serveur = Serveur::lancer(Path::new(&dossier), port).unwrap();
-        let groupe = serveur.pid() as i32;
-        let g = Grammalecte::nouveau(&format!("http://127.0.0.1:{port}")).unwrap();
-        let mut pret = false;
+        let server = Server::launch(Path::new(&folder), port).unwrap();
+        let group = server.pid() as i32;
+        let g = Grammalecte::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        let mut ready = false;
         for _ in 0..60 {
-            if g.sonder().await.is_ok() {
-                pret = true;
+            if g.probe().await.is_ok() {
+                ready = true;
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
-        assert!(pret, "le serveur n'a pas démarré");
+        assert!(ready, "le serveur n'a pas démarré");
         // Une analyse fait naître les processus d'analyse.
-        g.verifier(&["Les chat dorment.".to_string()])
-            .await
-            .unwrap();
-        drop(serveur);
+        g.check(&["Les chat dorment.".to_string()]).await.unwrap();
+        drop(server);
         std::thread::sleep(std::time::Duration::from_millis(500));
         // SAFETY: signal 0 = simple test d'existence du groupe.
-        let vivant = unsafe { libc::kill(-groupe, 0) } == 0;
-        assert!(!vivant, "des processus Grammalecte ont survécu à l'arrêt");
+        let alive = unsafe { libc::kill(-group, 0) } == 0;
+        assert!(!alive, "des processus Grammalecte ont survécu à l'arrêt");
     }
 }

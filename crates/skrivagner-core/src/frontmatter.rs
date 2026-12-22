@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! ---
-//! titre: La rencontre
+//! title: La rencontre
 //! ---
 //! Le texte de la scène…
 //! ```
@@ -10,60 +10,60 @@
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::Path;
 
-use crate::erreur::{Erreur, Resultat};
+use crate::error::{Error, Result};
 
-const DELIMITEUR: &str = "---";
+const DELIMITER: &str = "---";
 
-/// Sépare l'en-tête YAML du corps. Sans en-tête, renvoie `("", texte)`.
-pub fn separer(texte: &str) -> (&str, &str) {
-    let texte = texte.strip_prefix('\u{feff}').unwrap_or(texte);
-    let Some(reste) = texte
+/// Sépare l'en-tête YAML du corps. Sans en-tête, renvoie `("", text)`.
+pub fn split(text: &str) -> (&str, &str) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Some(rest) = text
         .strip_prefix("---\r\n")
-        .or_else(|| texte.strip_prefix("---\n"))
+        .or_else(|| text.strip_prefix("---\n"))
     else {
-        return ("", texte);
+        return ("", text);
     };
     // Cherche une ligne contenant uniquement `---`.
-    let mut debut_ligne = 0;
-    for ligne in reste.split_inclusive('\n') {
-        if ligne.trim_end_matches(['\r', '\n']) == DELIMITEUR {
-            let entete = &reste[..debut_ligne];
-            let corps = &reste[debut_ligne + ligne.len()..];
-            return (entete, corps);
+    let mut line_start = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end_matches(['\r', '\n']) == DELIMITER {
+            let header = &rest[..line_start];
+            let body = &rest[line_start + line.len()..];
+            return (header, body);
         }
-        debut_ligne += ligne.len();
+        line_start += line.len();
     }
     // En-tête non refermé : on considère que tout est du corps.
-    ("", texte)
+    ("", text)
 }
 
-pub fn lire<T: DeserializeOwned + Default>(texte: &str, chemin: &Path) -> Resultat<(T, String)> {
-    let (entete, corps) = separer(texte);
-    let meta = if entete.trim().is_empty() {
+pub fn read<T: DeserializeOwned + Default>(text: &str, path: &Path) -> Result<(T, String)> {
+    let (header, body) = split(text);
+    let meta = if header.trim().is_empty() {
         T::default()
     } else {
-        serde_yaml_ng::from_str(entete).map_err(|e| Erreur::Metadonnees {
-            chemin: chemin.to_path_buf(),
+        serde_yaml_ng::from_str(header).map_err(|e| Error::Metadata {
+            path: path.to_path_buf(),
             message: e.to_string(),
         })?
     };
-    Ok((meta, corps.to_string()))
+    Ok((meta, body.to_string()))
 }
 
-pub fn ecrire<T: Serialize>(meta: &T, corps: &str) -> Resultat<String> {
-    let entete = serde_yaml_ng::to_string(meta).map_err(|e| Erreur::Invalide(e.to_string()))?;
-    let mut sortie = String::with_capacity(entete.len() + corps.len() + 10);
-    sortie.push_str("---\n");
-    sortie.push_str(&entete);
-    if !entete.ends_with('\n') {
-        sortie.push('\n');
+pub fn write<T: Serialize>(meta: &T, body: &str) -> Result<String> {
+    let header = serde_yaml_ng::to_string(meta).map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut output = String::with_capacity(header.len() + body.len() + 10);
+    output.push_str("---\n");
+    output.push_str(&header);
+    if !header.ends_with('\n') {
+        output.push('\n');
     }
-    sortie.push_str("---\n");
-    sortie.push_str(corps);
-    if !corps.is_empty() && !corps.ends_with('\n') {
-        sortie.push('\n');
+    output.push_str("---\n");
+    output.push_str(body);
+    if !body.is_empty() && !body.ends_with('\n') {
+        output.push('\n');
     }
-    Ok(sortie)
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -73,32 +73,32 @@ mod tests {
 
     #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
     struct Meta {
-        titre: String,
+        title: String,
     }
 
     #[test]
-    fn aller_retour() {
-        let texte = ecrire(
+    fn round_trip() {
+        let text = write(
             &Meta {
-                titre: "Été".into(),
+                title: "Été".into(),
             },
             "Il pleuvait.\n\n---\n\nFin.",
         )
         .unwrap();
-        let (meta, corps): (Meta, String) = lire(&texte, Path::new("x.md")).unwrap();
-        assert_eq!(meta.titre, "Été");
-        assert_eq!(corps, "Il pleuvait.\n\n---\n\nFin.\n");
+        let (meta, body): (Meta, String) = read(&text, Path::new("x.md")).unwrap();
+        assert_eq!(meta.title, "Été");
+        assert_eq!(body, "Il pleuvait.\n\n---\n\nFin.\n");
     }
 
     #[test]
-    fn sans_entete() {
-        let (meta, corps): (Meta, String) = lire("Juste du texte", Path::new("x.md")).unwrap();
+    fn without_header() {
+        let (meta, body): (Meta, String) = read("Juste du texte", Path::new("x.md")).unwrap();
         assert_eq!(meta, Meta::default());
-        assert_eq!(corps, "Juste du texte");
+        assert_eq!(body, "Juste du texte");
     }
 
     #[test]
-    fn entete_non_referme() {
-        assert_eq!(separer("---\ntitre: x\n"), ("", "---\ntitre: x\n"));
+    fn unclosed_header() {
+        assert_eq!(split("---\ntitle: x\n"), ("", "---\ntitle: x\n"));
     }
 }

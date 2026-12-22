@@ -5,247 +5,251 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::Serialize;
-use skrivagner_core::export::{self, Format};
-use skrivagner_core::grammalecte::{self, Faute, Grammalecte};
-use skrivagner_core::ia::local::{EtatServeur, Local};
-use skrivagner_core::ia::{Action, Assistant, Contexte, Reponse};
-use skrivagner_core::instantanes::{Instantane, VueInstantane};
+use skrivagner_core::ai::local::{Local, ServerStatus};
+use skrivagner_core::ai::{AiAction, AiReply, Assistant, Context};
+use skrivagner_core::export::{self, ExportFormat};
+use skrivagner_core::grammalecte::{self, Grammalecte, Issue};
 use skrivagner_core::mentions::{self, Mention};
-use skrivagner_core::projet::{Fiche, Scene, TypeFiche, VueChapitre, VueFiche};
-use skrivagner_core::reglages::{Reglages, ReglagesLocal};
-use skrivagner_core::stats::{self, Statistiques};
-use skrivagner_core::{Projet, typographie};
+use skrivagner_core::project::{Card, CardType, CardView, ChapterView, Scene};
+use skrivagner_core::settings::{LocalSettings, Settings};
+use skrivagner_core::snapshots::{Snapshot, SnapshotView};
+use skrivagner_core::stats::{self, Stats};
+use skrivagner_core::{Project, typography};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
-struct Etat {
-    projet: Mutex<Option<Projet>>,
-    reglages: Mutex<Reglages>,
-    chemin_reglages: PathBuf,
+struct AppState {
+    project: Mutex<Option<Project>>,
+    settings: Mutex<Settings>,
+    settings_path: PathBuf,
     /// Serveur Grammalecte lancé par Skrivagner, arrêté à la fermeture.
-    serveur_grammalecte: Mutex<Option<grammalecte::Serveur>>,
+    grammalecte_server: Mutex<Option<grammalecte::Server>>,
 }
 
 type R<T> = Result<T, String>;
 
-impl Etat {
-    fn reglages(&self) -> Reglages {
-        self.reglages.lock().map(|r| r.clone()).unwrap_or_default()
+impl AppState {
+    fn settings(&self) -> Settings {
+        self.settings.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
-    fn avec<T>(&self, f: impl FnOnce(&mut Projet) -> skrivagner_core::Resultat<T>) -> R<T> {
-        let mut garde = self
-            .projet
+    fn with<T>(&self, f: impl FnOnce(&mut Project) -> skrivagner_core::Result<T>) -> R<T> {
+        let mut guard = self
+            .project
             .lock()
             .map_err(|_| "état verrouillé".to_string())?;
-        let projet = garde.as_mut().ok_or("aucun roman ouvert")?;
-        f(projet).map_err(|e| e.to_string())
+        let project = guard.as_mut().ok_or("aucun roman ouvert")?;
+        f(project).map_err(|e| e.to_string())
     }
 }
 
 #[derive(Serialize)]
-struct InfosProjet {
-    chronologie: Vec<String>,
-    titre: String,
-    auteur: String,
-    dossier: PathBuf,
-    types_fiches: Vec<TypeFiche>,
-    objectif_mots: Option<u32>,
+struct ProjectInfo {
+    timeline: Vec<String>,
+    title: String,
+    author: String,
+    folder: PathBuf,
+    card_types: Vec<CardType>,
+    word_goal: Option<u32>,
 }
 
-fn infos(p: &Projet) -> InfosProjet {
-    InfosProjet {
-        chronologie: p.manifeste.chronologie.clone(),
-        titre: p.manifeste.titre.clone(),
-        auteur: p.manifeste.auteur.clone(),
-        dossier: p.racine().to_path_buf(),
-        types_fiches: p.manifeste.types_fiches.clone(),
-        objectif_mots: p.manifeste.objectif_mots,
+fn info(p: &Project) -> ProjectInfo {
+    ProjectInfo {
+        timeline: p.manifest.timeline.clone(),
+        title: p.manifest.title.clone(),
+        author: p.manifest.author.clone(),
+        folder: p.root().to_path_buf(),
+        card_types: p.manifest.card_types.clone(),
+        word_goal: p.manifest.word_goal,
     }
 }
 
 // -- Projet -----------------------------------------------------------------
 
 #[tauri::command]
-fn creer_projet(
-    etat: State<Etat>,
-    dossier: PathBuf,
-    titre: String,
-    auteur: String,
-) -> R<InfosProjet> {
-    let p = Projet::creer(&dossier, &titre, &auteur).map_err(|e| e.to_string())?;
-    let i = infos(&p);
-    *etat.projet.lock().map_err(|e| e.to_string())? = Some(p);
+fn create_project(
+    state: State<AppState>,
+    folder: PathBuf,
+    title: String,
+    author: String,
+) -> R<ProjectInfo> {
+    let p = Project::create(&folder, &title, &author).map_err(|e| e.to_string())?;
+    let i = info(&p);
+    *state.project.lock().map_err(|e| e.to_string())? = Some(p);
     Ok(i)
 }
 
 #[tauri::command]
-fn ouvrir_projet(etat: State<Etat>, dossier: PathBuf) -> R<InfosProjet> {
-    let p = Projet::ouvrir(&dossier).map_err(|e| e.to_string())?;
-    let i = infos(&p);
-    *etat.projet.lock().map_err(|e| e.to_string())? = Some(p);
+fn open_project(state: State<AppState>, folder: PathBuf) -> R<ProjectInfo> {
+    let p = Project::open(&folder).map_err(|e| e.to_string())?;
+    let i = info(&p);
+    *state.project.lock().map_err(|e| e.to_string())? = Some(p);
     Ok(i)
 }
 
 #[tauri::command]
-fn infos_projet(etat: State<Etat>) -> R<InfosProjet> {
-    etat.avec(|p| Ok(infos(p)))
+fn project_info(state: State<AppState>) -> R<ProjectInfo> {
+    state.with(|p| Ok(info(p)))
 }
 
 // -- Récit ------------------------------------------------------------------
 
 #[tauri::command]
-fn arbre(etat: State<Etat>) -> R<Vec<VueChapitre>> {
-    etat.avec(|p| p.arbre())
+fn tree(state: State<AppState>) -> R<Vec<ChapterView>> {
+    state.with(|p| p.tree())
 }
 
 #[tauri::command]
-fn ajouter_chapitre(etat: State<Etat>, titre: String) -> R<String> {
-    etat.avec(|p| p.ajouter_chapitre(&titre))
+fn add_chapter(state: State<AppState>, title: String) -> R<String> {
+    state.with(|p| p.add_chapter(&title))
 }
 
 #[tauri::command]
-fn renommer_chapitre(etat: State<Etat>, id: String, titre: String) -> R<()> {
-    etat.avec(|p| p.renommer_chapitre(&id, &titre))
+fn rename_chapter(state: State<AppState>, id: String, title: String) -> R<()> {
+    state.with(|p| p.rename_chapter(&id, &title))
 }
 
 #[tauri::command]
-fn supprimer_chapitre(etat: State<Etat>, id: String) -> R<()> {
-    etat.avec(|p| p.supprimer_chapitre(&id))
+fn delete_chapter(state: State<AppState>, id: String) -> R<()> {
+    state.with(|p| p.delete_chapter(&id))
 }
 
 #[tauri::command]
-fn deplacer_chapitre(etat: State<Etat>, id: String, index: usize) -> R<()> {
-    etat.avec(|p| p.deplacer_chapitre(&id, index))
+fn move_chapter(state: State<AppState>, id: String, index: usize) -> R<()> {
+    state.with(|p| p.move_chapter(&id, index))
 }
 
 #[tauri::command]
-fn ajouter_scene(etat: State<Etat>, chapitre: String, titre: String) -> R<String> {
-    etat.avec(|p| p.ajouter_scene(&chapitre, &titre))
+fn add_scene(state: State<AppState>, chapter: String, title: String) -> R<String> {
+    state.with(|p| p.add_scene(&chapter, &title))
 }
 
 #[tauri::command]
-fn lire_scene(etat: State<Etat>, id: String) -> R<Scene> {
-    etat.avec(|p| p.lire_scene(&id))
+fn read_scene(state: State<AppState>, id: String) -> R<Scene> {
+    state.with(|p| p.read_scene(&id))
 }
 
 #[tauri::command]
-fn ecrire_scene(etat: State<Etat>, scene: Scene) -> R<()> {
-    etat.avec(|p| p.ecrire_scene(&scene))
+fn write_scene(state: State<AppState>, scene: Scene) -> R<()> {
+    state.with(|p| p.write_scene(&scene))
 }
 
 #[tauri::command]
-fn deplacer_scene(etat: State<Etat>, id: String, chapitre: String, index: usize) -> R<()> {
-    etat.avec(|p| p.deplacer_scene(&id, &chapitre, index))
+fn move_scene(state: State<AppState>, id: String, chapter: String, index: usize) -> R<()> {
+    state.with(|p| p.move_scene(&id, &chapter, index))
 }
 
 #[tauri::command]
-fn supprimer_scene(etat: State<Etat>, id: String) -> R<()> {
-    etat.avec(|p| p.supprimer_scene(&id))
+fn delete_scene(state: State<AppState>, id: String) -> R<()> {
+    state.with(|p| p.delete_scene(&id))
 }
 
 #[tauri::command]
-fn definir_chronologie(etat: State<Etat>, elements: Vec<String>) -> R<()> {
-    etat.avec(|p| p.definir_chronologie(elements))
+fn set_timeline(state: State<AppState>, items: Vec<String>) -> R<()> {
+    state.with(|p| p.set_timeline(items))
 }
 
 // -- Instantanés ------------------------------------------------------------
 
 #[tauri::command]
-fn creer_instantane(etat: State<Etat>, scene: String, nom: String) -> R<VueInstantane> {
-    etat.avec(|p| p.creer_instantane(&scene, &nom))
+fn create_snapshot(state: State<AppState>, scene: String, name: String) -> R<SnapshotView> {
+    state.with(|p| p.create_snapshot(&scene, &name))
 }
 
 #[tauri::command]
-fn instantane_automatique(etat: State<Etat>, scene: String) -> R<Option<VueInstantane>> {
-    etat.avec(|p| p.instantane_automatique(&scene))
+fn auto_snapshot(state: State<AppState>, scene: String) -> R<Option<SnapshotView>> {
+    state.with(|p| p.auto_snapshot(&scene))
 }
 
 #[tauri::command]
-fn lister_instantanes(etat: State<Etat>, scene: String) -> R<Vec<VueInstantane>> {
-    etat.avec(|p| p.lister_instantanes(&scene))
+fn list_snapshots(state: State<AppState>, scene: String) -> R<Vec<SnapshotView>> {
+    state.with(|p| p.list_snapshots(&scene))
 }
 
 #[tauri::command]
-fn lire_instantane(etat: State<Etat>, scene: String, id: String) -> R<Instantane> {
-    etat.avec(|p| p.lire_instantane(&scene, &id))
+fn read_snapshot(state: State<AppState>, scene: String, id: String) -> R<Snapshot> {
+    state.with(|p| p.read_snapshot(&scene, &id))
 }
 
 #[tauri::command]
-fn restaurer_instantane(etat: State<Etat>, scene: String, id: String) -> R<()> {
-    etat.avec(|p| p.restaurer_instantane(&scene, &id))
+fn restore_snapshot(state: State<AppState>, scene: String, id: String) -> R<()> {
+    state.with(|p| p.restore_snapshot(&scene, &id))
 }
 
 #[tauri::command]
-fn supprimer_instantane(etat: State<Etat>, scene: String, id: String) -> R<()> {
-    etat.avec(|p| p.supprimer_instantane(&scene, &id))
+fn delete_snapshot(state: State<AppState>, scene: String, id: String) -> R<()> {
+    state.with(|p| p.delete_snapshot(&scene, &id))
 }
 
 // -- Fiches -----------------------------------------------------------------
 
 #[tauri::command]
-fn lister_fiches(etat: State<Etat>) -> R<Vec<VueFiche>> {
-    etat.avec(|p| p.lister_fiches())
+fn list_cards(state: State<AppState>) -> R<Vec<CardView>> {
+    state.with(|p| p.list_cards())
 }
 
 #[tauri::command]
-fn creer_fiche(etat: State<Etat>, type_fiche: String, nom: String) -> R<Fiche> {
-    etat.avec(|p| p.creer_fiche(&type_fiche, &nom))
+fn create_card(state: State<AppState>, card_type: String, name: String) -> R<Card> {
+    state.with(|p| p.create_card(&card_type, &name))
 }
 
 #[tauri::command]
-fn lire_fiche(etat: State<Etat>, type_fiche: String, id: String) -> R<Fiche> {
-    etat.avec(|p| p.lire_fiche(&type_fiche, &id))
+fn read_card(state: State<AppState>, card_type: String, id: String) -> R<Card> {
+    state.with(|p| p.read_card(&card_type, &id))
 }
 
 #[tauri::command]
-fn ecrire_fiche(etat: State<Etat>, fiche: Fiche) -> R<()> {
-    etat.avec(|p| p.ecrire_fiche(&fiche))
+fn write_card(state: State<AppState>, card: Card) -> R<()> {
+    state.with(|p| p.write_card(&card))
 }
 
 #[tauri::command]
-fn supprimer_fiche(etat: State<Etat>, type_fiche: String, id: String) -> R<()> {
-    etat.avec(|p| p.supprimer_fiche(&type_fiche, &id))
+fn delete_card(state: State<AppState>, card_type: String, id: String) -> R<()> {
+    state.with(|p| p.delete_card(&card_type, &id))
 }
 
 #[tauri::command]
-fn ajouter_type_fiche(etat: State<Etat>, libelle: String, champs: Vec<String>) -> R<TypeFiche> {
-    etat.avec(|p| p.ajouter_type_fiche(&libelle, champs))
+fn add_card_type(state: State<AppState>, label: String, fields: Vec<String>) -> R<CardType> {
+    state.with(|p| p.add_card_type(&label, fields))
 }
 
 // -- Outils d'écriture ------------------------------------------------------
 
 #[tauri::command]
-fn statistiques(texte: String) -> Statistiques {
-    stats::compter(&texte)
+fn stats(text: String) -> Stats {
+    stats::count(&text)
 }
 
 #[tauri::command]
-fn statistiques_roman(etat: State<Etat>) -> R<Statistiques> {
-    etat.avec(|p| {
-        Ok(p.scenes_ordonnees()?
+fn novel_stats(state: State<AppState>) -> R<Stats> {
+    state.with(|p| {
+        Ok(p.ordered_scenes()?
             .iter()
-            .map(|s| stats::compter(&s.texte))
-            .fold(Statistiques::default(), |a, b| a + b))
+            .map(|s| stats::count(&s.text))
+            .fold(Stats::default(), |a, b| a + b))
     })
 }
 
 #[tauri::command]
-fn corriger_typographie(texte: String) -> String {
-    typographie::corriger(&texte)
+fn fix_typography(text: String) -> String {
+    typography::fix(&text)
 }
 
 #[tauri::command]
-fn mentions(etat: State<Etat>, texte: String) -> R<Vec<Mention>> {
-    etat.avec(|p| Ok(mentions::detecter(&texte, &p.fiches()?)))
+fn mentions(state: State<AppState>, text: String) -> R<Vec<Mention>> {
+    state.with(|p| Ok(mentions::detect(&text, &p.cards()?)))
 }
 
 // -- Export -----------------------------------------------------------------
 
 #[tauri::command]
-async fn exporter(etat: State<'_, Etat>, format: Format, destination: PathBuf) -> R<()> {
-    let projet = etat.avec(|p| Ok(p.clone()))?;
+async fn export_novel(
+    state: State<'_, AppState>,
+    format: ExportFormat,
+    destination: PathBuf,
+) -> R<()> {
+    let project = state.with(|p| Ok(p.clone()))?;
     // La mise en page d'un PDF peut prendre un moment : hors du fil de l'interface.
-    tauri::async_runtime::spawn_blocking(move || export::exporter(&projet, format, &destination))
+    tauri::async_runtime::spawn_blocking(move || export::export(&project, format, &destination))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -254,26 +258,26 @@ async fn exporter(etat: State<'_, Etat>, format: Format, destination: PathBuf) -
 // -- Réglages --------------------------------------------------------------
 
 #[tauri::command]
-fn lire_reglages(etat: State<Etat>) -> Reglages {
-    etat.reglages()
+fn read_settings(state: State<AppState>) -> Settings {
+    state.settings()
 }
 
 #[tauri::command]
-fn ecrire_reglages(etat: State<Etat>, reglages: Reglages) -> R<()> {
-    reglages
-        .enregistrer(&etat.chemin_reglages)
+fn write_settings(state: State<AppState>, settings: Settings) -> R<()> {
+    settings
+        .save(&state.settings_path)
         .map_err(|e| e.to_string())?;
-    *etat.reglages.lock().map_err(|e| e.to_string())? = reglages;
-    demarrer_grammalecte(&etat);
+    *state.settings.lock().map_err(|e| e.to_string())? = settings;
+    start_grammalecte(&state);
     Ok(())
 }
 
 /// Vérifie la connexion au serveur local avec des réglages pas encore enregistrés.
 #[tauri::command]
-async fn sonder_ia_locale(local: ReglagesLocal) -> R<EtatServeur> {
-    Local::nouveau(&local)
+async fn probe_local_ai(local: LocalSettings) -> R<ServerStatus> {
+    Local::new(&local)
         .map_err(|e| e.to_string())?
-        .sonder()
+        .probe()
         .await
         .map_err(|e| e.to_string())
 }
@@ -281,56 +285,56 @@ async fn sonder_ia_locale(local: ReglagesLocal) -> R<EtatServeur> {
 // -- Grammalecte ------------------------------------------------------------
 
 #[tauri::command]
-async fn sonder_grammalecte(url: String) -> R<()> {
-    Grammalecte::nouveau(&url)
+async fn probe_grammalecte(url: String) -> R<()> {
+    Grammalecte::new(&url)
         .map_err(|e| e.to_string())?
-        .sonder()
+        .probe()
         .await
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn verifier_grammaire(etat: State<'_, Etat>, paragraphes: Vec<String>) -> R<Vec<Faute>> {
-    let reglages = etat.reglages().grammalecte;
-    if !reglages.actif {
+async fn check_grammar(state: State<'_, AppState>, paragraphs: Vec<String>) -> R<Vec<Issue>> {
+    let settings = state.settings().grammalecte;
+    if !settings.enabled {
         return Ok(Vec::new());
     }
     // Les noms du roman (personnages, lieux, lexique…) ne sont pas des fautes.
-    let noms = etat
-        .avec(|p| Ok(mentions::vocabulaire(&p.fiches()?)))
+    let names = state
+        .with(|p| Ok(mentions::vocabulary(&p.cards()?)))
         .unwrap_or_default();
-    Grammalecte::nouveau(&reglages.url)
+    Grammalecte::new(&settings.url)
         .map_err(|e| e.to_string())?
-        .ignorer(noms)
-        .verifier(&paragraphes)
+        .ignore(names)
+        .check(&paragraphs)
         .await
         .map_err(|e| e.to_string())
 }
 
 /// Lance le serveur Grammalecte si un dossier d'installation est réglé.
-fn demarrer_grammalecte(etat: &Etat) {
-    let r = etat.reglages().grammalecte;
-    let Ok(mut serveur) = etat.serveur_grammalecte.lock() else {
+fn start_grammalecte(state: &AppState) {
+    let s = state.settings().grammalecte;
+    let Ok(mut server) = state.grammalecte_server.lock() else {
         return;
     };
     // Abandonner l'ancien serveur l'arrête.
-    serveur.take();
-    let port = r.port();
-    let Some(dossier) = r.dossier.filter(|d| r.actif && !d.trim().is_empty()) else {
+    server.take();
+    let port = s.port();
+    let Some(folder) = s.folder.filter(|d| s.enabled && !d.trim().is_empty()) else {
         return;
     };
     // Un serveur écoute déjà (lancé à la main, ou resté d'une session interrompue) :
     // on s'en sert plutôt que d'échouer sur un port occupé.
-    let adresse = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    if std::net::TcpStream::connect_timeout(&adresse, std::time::Duration::from_millis(300)).is_ok()
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    if std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(300)).is_ok()
     {
         log::info!("un serveur écoute déjà sur le port {port} : Grammalecte n'est pas relancé");
         return;
     }
-    match grammalecte::Serveur::lancer(std::path::Path::new(dossier.trim()), port) {
+    match grammalecte::Server::launch(std::path::Path::new(folder.trim()), port) {
         Ok(s) => {
             log::info!("Grammalecte lancé (pid {}) sur le port {port}", s.pid());
-            *serveur = Some(s);
+            *server = Some(s);
         }
         Err(e) => log::warn!("impossible de lancer Grammalecte : {e}"),
     }
@@ -339,48 +343,48 @@ fn demarrer_grammalecte(etat: &Etat) {
 // -- Assistant IA -----------------------------------------------------------
 
 #[derive(Clone, Serialize)]
-struct FragmentIa<'a> {
-    requete: u32,
-    texte: &'a str,
+struct AiChunk<'a> {
+    request: u32,
+    text: &'a str,
 }
 
 /// Interroge l'assistant sur la scène en cours. Le texte de la réponse arrive par
-/// l'événement `ia-fragment` ; la réponse complète est renvoyée à la fin.
+/// l'événement `ai-chunk` ; la réponse complète est renvoyée à la fin.
 #[tauri::command]
-async fn demander_ia(
+async fn ask_ai(
     app: AppHandle,
-    etat: State<'_, Etat>,
-    requete: u32,
-    action: Action,
-    titre_scene: String,
-    texte_scene: String,
+    state: State<'_, AppState>,
+    request: u32,
+    action: AiAction,
+    scene_title: String,
+    scene_text: String,
     selection: Option<String>,
-) -> R<Reponse> {
+) -> R<AiReply> {
     // On prépare le contexte avant tout appel réseau, pour ne pas garder le verrou.
-    let contexte = etat.avec(|p| {
-        let toutes = p.fiches()?;
-        let presentes = mentions::detecter(&texte_scene, &toutes);
-        let fiches = toutes
+    let context = state.with(|p| {
+        let all = p.cards()?;
+        let present = mentions::detect(&scene_text, &all);
+        let cards = all
             .into_iter()
-            .filter(|f| {
-                presentes
+            .filter(|c| {
+                present
                     .iter()
-                    .any(|m| m.id == f.id && m.type_fiche == f.type_fiche)
+                    .any(|m| m.id == c.id && m.card_type == c.card_type)
             })
             .collect();
-        Ok(Contexte {
-            titre_roman: p.manifeste.titre.clone(),
-            titre_scene,
-            texte_scene,
+        Ok(Context {
+            novel_title: p.manifest.title.clone(),
+            scene_title,
+            scene_text,
             selection,
-            fiches,
+            cards,
         })
     })?;
 
-    let assistant = Assistant::depuis_reglages(&etat.reglages().ia).map_err(|e| e.to_string())?;
+    let assistant = Assistant::from_settings(&state.settings().ai).map_err(|e| e.to_string())?;
     assistant
-        .demander(&action, &contexte, |texte| {
-            let _ = app.emit("ia-fragment", FragmentIa { requete, texte });
+        .ask(&action, &context, |text| {
+            let _ = app.emit("ai-chunk", AiChunk { request, text });
         })
         .await
         .map_err(|e| e.to_string())
@@ -391,19 +395,19 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let chemin_reglages = app.path().app_config_dir()?.join("reglages.json");
-            let reglages = Reglages::charger(&chemin_reglages).unwrap_or_else(|e| {
+            let settings_path = app.path().app_config_dir()?.join("settings.json");
+            let settings = Settings::load(&settings_path).unwrap_or_else(|e| {
                 log::warn!("réglages illisibles, valeurs par défaut : {e}");
-                Reglages::default()
+                Settings::default()
             });
-            let etat = Etat {
-                projet: Mutex::new(None),
-                reglages: Mutex::new(reglages),
-                chemin_reglages,
-                serveur_grammalecte: Mutex::new(None),
+            let state = AppState {
+                project: Mutex::new(None),
+                settings: Mutex::new(settings),
+                settings_path,
+                grammalecte_server: Mutex::new(None),
             };
-            demarrer_grammalecte(&etat);
-            app.manage(etat);
+            start_grammalecte(&state);
+            app.manage(state);
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -414,50 +418,50 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            creer_projet,
-            ouvrir_projet,
-            infos_projet,
-            arbre,
-            ajouter_chapitre,
-            renommer_chapitre,
-            supprimer_chapitre,
-            deplacer_chapitre,
-            ajouter_scene,
-            lire_scene,
-            ecrire_scene,
-            deplacer_scene,
-            supprimer_scene,
-            definir_chronologie,
-            creer_instantane,
-            instantane_automatique,
-            lister_instantanes,
-            lire_instantane,
-            restaurer_instantane,
-            supprimer_instantane,
-            exporter,
-            lire_reglages,
-            ecrire_reglages,
-            sonder_ia_locale,
-            sonder_grammalecte,
-            verifier_grammaire,
-            lister_fiches,
-            creer_fiche,
-            lire_fiche,
-            ecrire_fiche,
-            supprimer_fiche,
-            ajouter_type_fiche,
-            statistiques,
-            statistiques_roman,
-            corriger_typographie,
+            create_project,
+            open_project,
+            project_info,
+            tree,
+            add_chapter,
+            rename_chapter,
+            delete_chapter,
+            move_chapter,
+            add_scene,
+            read_scene,
+            write_scene,
+            move_scene,
+            delete_scene,
+            set_timeline,
+            create_snapshot,
+            auto_snapshot,
+            list_snapshots,
+            read_snapshot,
+            restore_snapshot,
+            delete_snapshot,
+            export_novel,
+            read_settings,
+            write_settings,
+            probe_local_ai,
+            probe_grammalecte,
+            check_grammar,
+            list_cards,
+            create_card,
+            read_card,
+            write_card,
+            delete_card,
+            add_card_type,
+            stats,
+            novel_stats,
+            fix_typography,
             mentions,
-            demander_ia,
+            ask_ai,
         ])
         .build(tauri::generate_context!())
         .expect("impossible de démarrer Skrivagner")
-        .run(|app, evenement| {
-            if let RunEvent::Exit = evenement
-                && let Some(etat) = app.try_state::<Etat>()
-                && let Ok(mut s) = etat.serveur_grammalecte.lock()
+        .run(|app, event| {
+            if let RunEvent::Exit = event
+                && let Some(state) = app.try_state::<AppState>()
+                && let Ok(mut s) = state.grammalecte_server.lock()
             {
                 s.take();
             }

@@ -2,58 +2,58 @@
 //!
 //! Le récit (chapitres dans l'ordre du manifeste, scènes séparées par
 //! « * * * ») est d'abord converti en une représentation intermédiaire
-//! commune (voir [`modele`]) que chaque format met ensuite en forme. Les
+//! commune (voir [`model`]) que chaque format met ensuite en forme. Les
 //! titres de scènes, simples titres de travail, ne sont pas exportés.
 
 mod docx;
 mod epub;
 mod markdown;
-mod modele;
+mod model;
 mod pdf;
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::erreur::{AvecChemin, Resultat};
-use crate::projet::Projet;
-use modele::Livre;
+use crate::error::{Result, WithPath};
+use crate::project::Project;
+use model::Book;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Format {
+pub enum ExportFormat {
     /// Document Word mis en page comme un roman.
     Docx,
     /// Document Word aux normes des manuscrits envoyés aux éditeurs.
-    Manuscrit,
+    Manuscript,
     Epub,
     Pdf,
     Markdown,
 }
 
-impl Format {
+impl ExportFormat {
     /// Extension de fichier usuelle, sans le point.
     pub fn extension(&self) -> &'static str {
         match self {
-            Format::Docx | Format::Manuscrit => "docx",
-            Format::Epub => "epub",
-            Format::Pdf => "pdf",
-            Format::Markdown => "md",
+            ExportFormat::Docx | ExportFormat::Manuscript => "docx",
+            ExportFormat::Epub => "epub",
+            ExportFormat::Pdf => "pdf",
+            ExportFormat::Markdown => "md",
         }
     }
 }
 
 /// Exporte le roman au format demandé dans le fichier `destination`.
-pub fn exporter(projet: &Projet, format: Format, destination: &Path) -> Resultat<()> {
-    let livre = Livre::depuis_projet(projet)?;
-    let octets = match format {
-        Format::Docx => docx::roman(&livre)?,
-        Format::Manuscrit => docx::manuscrit(&livre)?,
-        Format::Epub => epub::generer(&livre)?,
-        Format::Pdf => pdf::generer(&livre)?,
-        Format::Markdown => markdown::generer(&livre).into_bytes(),
+pub fn export(project: &Project, format: ExportFormat, destination: &Path) -> Result<()> {
+    let book = Book::from_project(project)?;
+    let bytes = match format {
+        ExportFormat::Docx => docx::novel(&book)?,
+        ExportFormat::Manuscript => docx::manuscript(&book)?,
+        ExportFormat::Epub => epub::generate(&book)?,
+        ExportFormat::Pdf => pdf::generate(&book)?,
+        ExportFormat::Markdown => markdown::generate(&book).into_bytes(),
     };
-    std::fs::write(destination, octets).chemin(destination)
+    std::fs::write(destination, bytes).with_path(destination)
 }
 
 #[cfg(test)]
@@ -63,19 +63,19 @@ mod tests {
     use super::*;
 
     const NBSP: char = '\u{00A0}';
-    const FINE: char = '\u{202F}';
+    const NARROW: char = '\u{202F}';
 
-    fn projet() -> (tempfile::TempDir, Projet) {
+    fn project() -> (tempfile::TempDir, Project) {
         let dir = tempfile::tempdir().unwrap();
-        let mut p = Projet::creer(dir.path(), "Le Phare & la <Mer>", "Anne Autrice").unwrap();
-        let c1 = p.ajouter_chapitre("L’arrivée").unwrap();
-        let c2 = p.ajouter_chapitre("La tempête").unwrap();
-        let textes = [
+        let mut p = Project::create(dir.path(), "Le Phare & la <Mer>", "Anne Autrice").unwrap();
+        let c1 = p.add_chapter("L’arrivée").unwrap();
+        let c2 = p.add_chapter("La tempête").unwrap();
+        let texts = [
             (
                 &c1,
                 "Titre de travail A",
                 format!(
-                    "Le vent soufflait{FINE}; Jeanne regardait la *mer*.\n\nElle dit{NBSP}: «{NBSP}**Jamais**{NBSP}!{NBSP}»\n\n***\n\nLe lendemain, rien."
+                    "Le vent soufflait{NARROW}; Jeanne regardait la *mer*.\n\nElle dit{NBSP}: «{NBSP}**Jamais**{NBSP}!{NBSP}»\n\n***\n\nLe lendemain, rien."
                 ),
             ),
             (
@@ -90,69 +90,69 @@ mod tests {
             ),
             (&c2, "Titre de travail D", String::new()),
         ];
-        for (chapitre, titre, texte) in textes {
-            let id = p.ajouter_scene(chapitre, titre).unwrap();
-            let mut scene = p.lire_scene(&id).unwrap();
-            scene.texte = texte;
-            p.ecrire_scene(&scene).unwrap();
+        for (chapter, title, text) in texts {
+            let id = p.add_scene(chapter, title).unwrap();
+            let mut scene = p.read_scene(&id).unwrap();
+            scene.text = text;
+            p.write_scene(&scene).unwrap();
         }
         (dir, p)
     }
 
-    fn lire_zip(chemin: &Path) -> zip::ZipArchive<std::fs::File> {
-        zip::ZipArchive::new(std::fs::File::open(chemin).unwrap()).unwrap()
+    fn open_zip(path: &Path) -> zip::ZipArchive<std::fs::File> {
+        zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap()
     }
 
-    fn entree(archive: &mut zip::ZipArchive<std::fs::File>, nom: &str) -> String {
-        let mut texte = String::new();
+    fn entry(archive: &mut zip::ZipArchive<std::fs::File>, name: &str) -> String {
+        let mut text = String::new();
         archive
-            .by_name(nom)
+            .by_name(name)
             .unwrap()
-            .read_to_string(&mut texte)
+            .read_to_string(&mut text)
             .unwrap();
-        texte
+        text
     }
 
     #[test]
-    fn representation_intermediaire() {
-        let (_dir, p) = projet();
-        let livre = Livre::depuis_projet(&p).unwrap();
-        assert_eq!(livre.chapitres.len(), 2);
-        let c1 = &livre.chapitres[0];
+    fn intermediate_representation() {
+        let (_dir, p) = project();
+        let book = Book::from_project(&p).unwrap();
+        assert_eq!(book.chapters.len(), 2);
+        let c1 = &book.chapters[0];
         // 2 paragraphes, séparateur interne, paragraphe, séparateur de scène,
         // paragraphe, citation.
-        let separateurs = c1
-            .blocs
+        let separators = c1
+            .blocks
             .iter()
-            .filter(|b| **b == modele::Bloc::Separateur)
+            .filter(|b| **b == model::Block::Separator)
             .count();
-        assert_eq!(separateurs, 2);
-        assert_eq!(c1.blocs.len(), 7);
+        assert_eq!(separators, 2);
+        assert_eq!(c1.blocks.len(), 7);
         // La scène vide n'ajoute pas de séparateur final.
         assert_ne!(
-            livre.chapitres[1].blocs.last(),
-            Some(&modele::Bloc::Separateur)
+            book.chapters[1].blocks.last(),
+            Some(&model::Block::Separator)
         );
-        assert!(livre.statistiques.mots > 20);
+        assert!(book.stats.words > 20);
     }
 
     #[test]
     fn export_markdown() {
-        let (dir, p) = projet();
+        let (dir, p) = project();
         let dest = dir.path().join("roman.md");
-        exporter(&p, Format::Markdown, &dest).unwrap();
+        export(&p, ExportFormat::Markdown, &dest).unwrap();
         let md = std::fs::read_to_string(&dest).unwrap();
         assert!(md.starts_with("# Le Phare & la \\<Mer>\n"));
         assert!(md.contains("## L’arrivée\n"));
         assert!(md.contains("## La tempête\n"));
-        assert!(md.contains(&format!("soufflait{FINE}; Jeanne regardait la *mer*.")));
+        assert!(md.contains(&format!("soufflait{NARROW}; Jeanne regardait la *mer*.")));
         assert!(md.contains(&format!("«{NBSP}**Jamais**{NBSP}!{NBSP}»")));
         assert!(md.contains("\n* * *\n"));
         assert!(md.contains("> Une lettre ancienne."));
         assert!(md.contains("### Plus tard"));
         assert!(!md.contains("Titre de travail"));
         // Le Markdown produit se relit en un contenu identique.
-        let relu = modele::analyser(
+        let reread = model::parse(
             md.split_once("## L’arrivée\n")
                 .unwrap()
                 .1
@@ -160,26 +160,26 @@ mod tests {
                 .next()
                 .unwrap(),
         );
-        assert_eq!(relu, Livre::depuis_projet(&p).unwrap().chapitres[0].blocs);
+        assert_eq!(reread, Book::from_project(&p).unwrap().chapters[0].blocks);
     }
 
     #[test]
-    fn export_docx_et_manuscrit() {
-        let (dir, p) = projet();
-        for format in [Format::Docx, Format::Manuscrit] {
+    fn export_docx_and_manuscript() {
+        let (dir, p) = project();
+        for format in [ExportFormat::Docx, ExportFormat::Manuscript] {
             let dest = dir.path().join(format!("roman-{format:?}.docx"));
-            exporter(&p, format, &dest).unwrap();
-            let xml = entree(&mut lire_zip(&dest), "word/document.xml");
+            export(&p, format, &dest).unwrap();
+            let xml = entry(&mut open_zip(&dest), "word/document.xml");
             assert!(xml.contains("Le Phare &amp; la &lt;Mer&gt;"), "{format:?}");
             assert!(xml.contains("Anne Autrice"));
             assert!(xml.contains("L’arrivée"));
-            assert!(xml.contains(&format!("soufflait{FINE}; Jeanne regardait la ")));
+            assert!(xml.contains(&format!("soufflait{NARROW}; Jeanne regardait la ")));
             assert!(xml.contains("<w:i />") || xml.contains("<w:i/>"));
             assert!(xml.contains(&format!("{NBSP}!{NBSP}»")));
             assert!(xml.contains("* * *"));
             assert!(xml.contains("w:pageBreakBefore"));
             assert!(!xml.contains("Titre de travail"));
-            if format == Format::Manuscrit {
+            if format == ExportFormat::Manuscript {
                 assert!(xml.contains(" mots — "));
                 assert!(xml.contains("w:line=\"480\""));
             }
@@ -188,53 +188,53 @@ mod tests {
 
     #[test]
     fn export_epub() {
-        let (dir, p) = projet();
+        let (dir, p) = project();
         let dest = dir.path().join("roman.epub");
-        exporter(&p, Format::Epub, &dest).unwrap();
-        let mut archive = lire_zip(&dest);
+        export(&p, ExportFormat::Epub, &dest).unwrap();
+        let mut archive = open_zip(&dest);
         assert_eq!(archive.by_index(0).unwrap().name().unwrap(), "mimetype");
-        let noms: Vec<String> = archive
+        let names: Vec<String> = archive
             .file_names()
             .map(|n| n.unwrap().into_owned())
             .collect();
-        let chapitres: Vec<&String> = noms.iter().filter(|n| n.contains("chapitre-")).collect();
-        assert_eq!(chapitres.len(), 2, "{noms:?}");
-        let c1 = entree(
+        let chapters: Vec<&String> = names.iter().filter(|n| n.contains("chapter-")).collect();
+        assert_eq!(chapters.len(), 2, "{names:?}");
+        let c1 = entry(
             &mut archive,
-            chapitres
+            chapters
                 .iter()
-                .find(|n| n.ends_with("chapitre-001.xhtml"))
+                .find(|n| n.ends_with("chapter-001.xhtml"))
                 .unwrap(),
         );
         assert!(c1.contains("<h1>L’arrivée</h1>"));
         assert!(c1.contains("<em>mer</em>"));
         assert!(c1.contains(&format!("«{NBSP}<strong>Jamais</strong>")));
-        assert!(c1.contains("<p class=\"separateur\">* * *</p>"));
+        assert!(c1.contains("<p class=\"separator\">* * *</p>"));
         assert!(c1.contains("<blockquote>"));
-        let opf_nom = noms.iter().find(|n| n.ends_with(".opf")).unwrap().clone();
-        let opf = entree(&mut archive, &opf_nom);
+        let opf_name = names.iter().find(|n| n.ends_with(".opf")).unwrap().clone();
+        let opf = entry(&mut archive, &opf_name);
         assert!(opf.contains("Le Phare &amp; la &lt;Mer&gt;"));
         assert!(opf.contains(">fr<"));
     }
 
     #[test]
     fn export_pdf() {
-        let (dir, p) = projet();
+        let (dir, p) = project();
         let dest = dir.path().join("roman.pdf");
-        exporter(&p, Format::Pdf, &dest).unwrap();
-        let octets = std::fs::read(&dest).unwrap();
-        assert!(octets.starts_with(b"%PDF"));
+        export(&p, ExportFormat::Pdf, &dest).unwrap();
+        let bytes = std::fs::read(&dest).unwrap();
+        assert!(bytes.starts_with(b"%PDF"));
         assert!(
-            octets.len() > 2_000 && octets.len() < 5_000_000,
+            bytes.len() > 2_000 && bytes.len() < 5_000_000,
             "{}",
-            octets.len()
+            bytes.len()
         );
     }
 
     #[test]
-    fn source_typst_echappee() {
-        let (_dir, p) = projet();
-        let source = pdf::source(&Livre::depuis_projet(&p).unwrap());
+    fn typst_source_escaped() {
+        let (_dir, p) = project();
+        let source = pdf::source(&Book::from_project(&p).unwrap());
         assert!(source.contains("#emph(\"mer\")"));
         assert!(source.contains(&format!(
             "#(\"Elle dit{NBSP}: «{NBSP}\")#strong(\"Jamais\")"

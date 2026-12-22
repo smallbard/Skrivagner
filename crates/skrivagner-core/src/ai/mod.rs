@@ -14,11 +14,11 @@ pub mod local;
 
 use serde::{Deserialize, Serialize};
 
-use crate::erreur::{Erreur, Resultat};
-use crate::projet::Fiche;
-use crate::reglages::{FournisseurIa, ReglagesIa};
+use crate::error::{Error, Result};
+use crate::project::Card;
+use crate::settings::{AiProvider, AiSettings};
 
-pub(crate) const CONSIGNES: &str = "\
+pub(crate) const INSTRUCTIONS: &str = "\
 Tu es l'assistant d'écriture de Skrivagner, un logiciel où un auteur écrit son roman en français.
 
 Ton rôle est celui d'un premier lecteur attentif et d'un éditeur bienveillant, pas d'un co-auteur :
@@ -35,65 +35,65 @@ Réponds en Markdown sobre : courts paragraphes ou listes, sans titres superflus
 /// Ce que l'auteur demande à l'assistant.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum Action {
+pub enum AiAction {
     /// Relecture : langue, style, rythme, répétitions.
-    Relire,
+    Review,
     /// Cohérence de la scène avec les fiches.
-    Coherence,
+    Consistency,
     /// Pistes pour la suite ou pour débloquer la scène.
-    Suggerer,
+    Suggest,
     /// Question libre de l'auteur.
     Question { question: String },
 }
 
-impl Action {
-    pub(crate) fn consigne(&self) -> String {
+impl AiAction {
+    pub(crate) fn prompt(&self) -> String {
         match self {
-            Action::Relire => "Relis ce texte comme le ferait un éditeur. Relève les fautes \
+            AiAction::Review => "Relis ce texte comme le ferait un éditeur. Relève les fautes \
                 d'orthographe et de grammaire, puis les points de style qui méritent attention \
                 (répétitions, lourdeurs, rythme, clarté). Pour chaque point, cite le passage et \
                 propose une piste."
                 .into(),
-            Action::Coherence => "Vérifie la cohérence de ce texte avec les fiches : \
+            AiAction::Consistency => "Vérifie la cohérence de ce texte avec les fiches : \
                 descriptions physiques, âges, caractères, relations, lieux, chronologie. \
                 Signale chaque contradiction en citant le texte et la fiche. S'il n'y en a pas, \
                 dis-le en une phrase."
                 .into(),
-            Action::Suggerer => "L'auteur cherche des idées pour la suite de cette scène. \
+            AiAction::Suggest => "L'auteur cherche des idées pour la suite de cette scène. \
                 Propose trois pistes distinctes, chacune en quelques phrases, cohérentes avec \
                 les personnages et ce qui précède. N'écris pas la scène à sa place."
                 .into(),
-            Action::Question { question } => question.trim().to_string(),
+            AiAction::Question { question } => question.trim().to_string(),
         }
     }
 
     /// Les tâches d'analyse fine méritent plus de réflexion que les échanges rapides.
-    pub(crate) fn analyse_fine(&self) -> bool {
-        matches!(self, Action::Coherence | Action::Relire)
+    pub(crate) fn needs_deep_analysis(&self) -> bool {
+        matches!(self, AiAction::Consistency | AiAction::Review)
     }
 }
 
 /// Ce que l'assistant voit du roman.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Contexte {
-    pub titre_roman: String,
-    pub titre_scene: String,
-    pub texte_scene: String,
+pub struct Context {
+    pub novel_title: String,
+    pub scene_title: String,
+    pub scene_text: String,
     /// Passage sélectionné par l'auteur, s'il y en a un.
     #[serde(default)]
     pub selection: Option<String>,
     /// Fiches des éléments présents dans la scène.
     #[serde(default)]
-    pub fiches: Vec<Fiche>,
+    pub cards: Vec<Card>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Reponse {
-    pub texte: String,
+pub struct AiReply {
+    pub text: String,
     /// Vrai si la demande a été refusée par les garde-fous du modèle.
-    pub refus: bool,
+    pub refused: bool,
     /// Modèle qui a répondu.
-    pub modele: String,
+    pub model: String,
 }
 
 /// Le moteur choisi dans les réglages.
@@ -103,52 +103,52 @@ pub enum Assistant {
 }
 
 impl Assistant {
-    pub fn depuis_reglages(reglages: &ReglagesIa) -> Resultat<Self> {
-        Ok(match reglages.fournisseur {
-            FournisseurIa::Claude => Assistant::Claude(claude::Claude::depuis_env()?),
-            FournisseurIa::Local => Assistant::Local(local::Local::nouveau(&reglages.local)?),
+    pub fn from_settings(settings: &AiSettings) -> Result<Self> {
+        Ok(match settings.provider {
+            AiProvider::Claude => Assistant::Claude(claude::Claude::from_env()?),
+            AiProvider::Local => Assistant::Local(local::Local::new(&settings.local)?),
         })
     }
 
     /// Envoie la demande et transmet le texte de la réponse au fur et à mesure.
-    pub async fn demander(
+    pub async fn ask(
         &self,
-        action: &Action,
-        contexte: &Contexte,
-        sur_texte: impl FnMut(&str),
-    ) -> Resultat<Reponse> {
-        let consigne = action.consigne();
-        if consigne.is_empty() {
-            return Err(Erreur::Invalide("la question est vide".into()));
+        action: &AiAction,
+        context: &Context,
+        on_text: impl FnMut(&str),
+    ) -> Result<AiReply> {
+        let prompt = action.prompt();
+        if prompt.is_empty() {
+            return Err(Error::Invalid("la question est vide".into()));
         }
-        let message = construire_message(contexte, &consigne);
+        let message = build_message(context, &prompt);
         match self {
-            Assistant::Claude(c) => c.demander(action, message, sur_texte).await,
-            Assistant::Local(l) => l.demander(message, sur_texte).await,
+            Assistant::Claude(c) => c.ask(action, message, on_text).await,
+            Assistant::Local(l) => l.ask(message, on_text).await,
         }
     }
 }
 
-pub(crate) fn construire_message(contexte: &Contexte, consigne: &str) -> String {
+pub(crate) fn build_message(context: &Context, prompt: &str) -> String {
     let mut m = String::new();
-    m.push_str(&format!("<roman titre=\"{}\">\n", contexte.titre_roman));
-    if !contexte.fiches.is_empty() {
+    m.push_str(&format!("<roman titre=\"{}\">\n", context.novel_title));
+    if !context.cards.is_empty() {
         m.push_str("<fiches>\n");
-        for f in &contexte.fiches {
+        for c in &context.cards {
             m.push_str(&format!(
                 "<fiche categorie=\"{}\" nom=\"{}\">\n",
-                f.type_fiche, f.meta.nom
+                c.card_type, c.meta.name
             ));
-            if !f.meta.alias.is_empty() {
-                m.push_str(&format!("alias : {}\n", f.meta.alias.join(", ")));
+            if !c.meta.aliases.is_empty() {
+                m.push_str(&format!("alias : {}\n", c.meta.aliases.join(", ")));
             }
-            for (cle, valeur) in &f.meta.champs {
-                if !valeur.trim().is_empty() {
-                    m.push_str(&format!("{cle} : {}\n", valeur.trim()));
+            for (key, value) in &c.meta.fields {
+                if !value.trim().is_empty() {
+                    m.push_str(&format!("{key} : {}\n", value.trim()));
                 }
             }
-            if !f.notes.trim().is_empty() {
-                m.push_str(&format!("notes :\n{}\n", f.notes.trim()));
+            if !c.notes.trim().is_empty() {
+                m.push_str(&format!("notes :\n{}\n", c.notes.trim()));
             }
             m.push_str("</fiche>\n");
         }
@@ -156,10 +156,10 @@ pub(crate) fn construire_message(contexte: &Contexte, consigne: &str) -> String 
     }
     m.push_str(&format!(
         "<scene titre=\"{}\">\n{}\n</scene>\n",
-        contexte.titre_scene,
-        contexte.texte_scene.trim()
+        context.scene_title,
+        context.scene_text.trim()
     ));
-    if let Some(sel) = contexte
+    if let Some(sel) = context
         .selection
         .as_deref()
         .filter(|s| !s.trim().is_empty())
@@ -170,29 +170,29 @@ pub(crate) fn construire_message(contexte: &Contexte, consigne: &str) -> String 
         ));
     }
     m.push_str("</roman>\n\n");
-    m.push_str(consigne);
+    m.push_str(prompt);
     m
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projet::MetaFiche;
+    use crate::project::CardMeta;
 
     #[test]
-    fn message_contient_le_contexte() {
-        let ctx = Contexte {
-            titre_roman: "Les Misérables".into(),
-            titre_scene: "Digne".into(),
-            texte_scene: "Valjean entra.".into(),
+    fn message_contains_context() {
+        let ctx = Context {
+            novel_title: "Les Misérables".into(),
+            scene_title: "Digne".into(),
+            scene_text: "Valjean entra.".into(),
             selection: Some("entra".into()),
-            fiches: vec![Fiche {
+            cards: vec![Card {
                 id: "jv".into(),
-                type_fiche: "personnages".into(),
-                meta: MetaFiche {
-                    nom: "Jean Valjean".into(),
-                    alias: vec!["Valjean".into()],
-                    champs: [
+                card_type: "characters".into(),
+                meta: CardMeta {
+                    name: "Jean Valjean".into(),
+                    aliases: vec!["Valjean".into()],
+                    fields: [
                         ("âge".to_string(), "46 ans".to_string()),
                         ("vide".into(), " ".into()),
                     ]
@@ -201,7 +201,7 @@ mod tests {
                 notes: "Ancien forçat.".into(),
             }],
         };
-        let m = construire_message(&ctx, "Relis.");
+        let m = build_message(&ctx, "Relis.");
         assert!(m.contains("âge : 46 ans"));
         assert!(!m.contains("vide :"));
         assert!(m.contains("<selection>\nentra\n</selection>"));

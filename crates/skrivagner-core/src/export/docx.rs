@@ -10,127 +10,126 @@ use docx_rs::{
     PageNum, Paragraph, Run, RunFonts, SpecialIndentType,
 };
 
-use super::modele::{Bloc, Livre, Segment, nombre_fr};
-use crate::erreur::{Erreur, Resultat};
+use super::model::{Block, Book, Segment, french_number};
+use crate::error::{Error, Result};
 
 /// Paramètres de mise en page propres à chaque variante.
-struct Gabarit {
-    police: &'static str,
+struct Template {
+    font: &'static str,
     /// Taille du texte courant, en demi-points.
-    taille: usize,
+    size: usize,
     /// Interligne (240 = simple, 480 = double).
-    interligne: i32,
+    line_spacing: i32,
     /// Largeur et hauteur de page, en twips.
     page: (u32, u32),
     /// Marges (haut, extérieur, bas, intérieur), en twips.
-    marges: (i32, i32, i32, i32),
-    alinea: i32,
-    alignement: AlignmentType,
-    manuscrit: bool,
+    margins: (i32, i32, i32, i32),
+    indent: i32,
+    alignment: AlignmentType,
+    manuscript: bool,
 }
 
-const ROMAN: Gabarit = Gabarit {
-    police: "Georgia",
-    taille: 22,
-    interligne: 276,
+const NOVEL: Template = Template {
+    font: "Georgia",
+    size: 22,
+    line_spacing: 276,
     // 14,8 × 21 cm (A5).
     page: (8391, 11906),
-    marges: (1134, 964, 1247, 1134),
-    alinea: 340,
-    alignement: AlignmentType::Both,
-    manuscrit: false,
+    margins: (1134, 964, 1247, 1134),
+    indent: 340,
+    alignment: AlignmentType::Both,
+    manuscript: false,
 };
 
-const MANUSCRIT: Gabarit = Gabarit {
-    police: "Times New Roman",
-    taille: 24,
-    interligne: 480,
+const MANUSCRIPT: Template = Template {
+    font: "Times New Roman",
+    size: 24,
+    line_spacing: 480,
     // A4, marges de 2,5 cm.
     page: (11906, 16838),
-    marges: (1418, 1418, 1418, 1418),
-    alinea: 567,
-    alignement: AlignmentType::Left,
-    manuscrit: true,
+    margins: (1418, 1418, 1418, 1418),
+    indent: 567,
+    alignment: AlignmentType::Left,
+    manuscript: true,
 };
 
-fn espacement(g: &Gabarit, avant: u32, apres: u32) -> LineSpacing {
+fn spacing(t: &Template, before: u32, after: u32) -> LineSpacing {
     LineSpacing::new()
         .line_rule(LineSpacingType::Auto)
-        .line(g.interligne)
-        .before(avant)
-        .after(apres)
+        .line(t.line_spacing)
+        .before(before)
+        .after(after)
 }
 
-fn runs(mut p: Paragraph, segments: &[Segment], taille: Option<usize>) -> Paragraph {
+fn runs(mut p: Paragraph, segments: &[Segment], size: Option<usize>) -> Paragraph {
     for s in segments {
-        if s.est_saut_de_ligne() {
+        if s.is_line_break() {
             p = p.add_run(Run::new().add_break(BreakType::TextWrapping));
             continue;
         }
-        let mut r = Run::new().add_text(s.texte.as_str());
-        if s.italique {
+        let mut r = Run::new().add_text(s.text.as_str());
+        if s.italic {
             r = r.italic();
         }
-        if s.gras {
+        if s.bold {
             r = r.bold();
         }
-        if let Some(t) = taille {
-            r = r.size(t);
+        if let Some(sz) = size {
+            r = r.size(sz);
         }
         p = p.add_run(r);
     }
     p
 }
 
-fn texte_centre(g: &Gabarit, texte: &str, taille: usize, avant: u32, apres: u32) -> Paragraph {
+fn centered_text(t: &Template, text: &str, size: usize, before: u32, after: u32) -> Paragraph {
     Paragraph::new()
         .align(AlignmentType::Center)
-        .line_spacing(espacement(g, avant, apres))
-        .add_run(Run::new().add_text(texte).size(taille))
+        .line_spacing(spacing(t, before, after))
+        .add_run(Run::new().add_text(text).size(size))
 }
 
-fn page_de_titre(g: &Gabarit, livre: &Livre, mut docx: Docx) -> Docx {
-    let haut = if g.manuscrit { 3600 } else { 2800 };
-    docx =
-        docx.add_paragraph(texte_centre(g, &livre.titre, g.taille * 2, haut, 480).keep_next(true));
-    if !livre.auteur.trim().is_empty() {
-        docx = docx.add_paragraph(texte_centre(g, livre.auteur.trim(), g.taille + 4, 240, 0));
+fn title_page(t: &Template, book: &Book, mut docx: Docx) -> Docx {
+    let top = if t.manuscript { 3600 } else { 2800 };
+    docx = docx.add_paragraph(centered_text(t, &book.title, t.size * 2, top, 480).keep_next(true));
+    if !book.author.trim().is_empty() {
+        docx = docx.add_paragraph(centered_text(t, book.author.trim(), t.size + 4, 240, 0));
     }
-    if g.manuscrit {
-        let s = &livre.statistiques;
-        let comptes = format!(
+    if t.manuscript {
+        let s = &book.stats;
+        let counts = format!(
             "{} mots — {} signes espaces comprises ({} feuillets)",
-            nombre_fr(s.mots),
-            nombre_fr(s.signes),
-            format!("{:.1}", s.feuillets).replace('.', ",")
+            french_number(s.words),
+            french_number(s.characters),
+            format!("{:.1}", s.standard_pages).replace('.', ",")
         );
-        docx = docx.add_paragraph(texte_centre(g, &comptes, g.taille, 1440, 0));
+        docx = docx.add_paragraph(centered_text(t, &counts, t.size, 1440, 0));
     }
     docx
 }
 
-fn generer(livre: &Livre, g: &Gabarit) -> Resultat<Vec<u8>> {
-    let (haut, ext, bas, int) = g.marges;
+fn generate(book: &Book, t: &Template) -> Result<Vec<u8>> {
+    let (top, outside, bottom, inside) = t.margins;
     let mut docx = Docx::new()
-        .page_size(g.page.0, g.page.1)
+        .page_size(t.page.0, t.page.1)
         .page_margin(
             PageMargin::new()
-                .top(haut)
-                .bottom(bas)
-                .left(int)
-                .right(ext)
+                .top(top)
+                .bottom(bottom)
+                .left(inside)
+                .right(outside)
                 .header(708)
                 .footer(567),
         )
         .default_fonts(
             RunFonts::new()
-                .ascii(g.police)
-                .hi_ansi(g.police)
-                .cs(g.police)
-                .east_asia(g.police),
+                .ascii(t.font)
+                .hi_ansi(t.font)
+                .cs(t.font)
+                .east_asia(t.font),
         )
-        .default_size(g.taille)
-        .default_line_spacing(espacement(g, 0, 0))
+        .default_size(t.size)
+        .default_line_spacing(spacing(t, 0, 0))
         .title_pg()
         .first_footer(Footer::new())
         .footer(
@@ -140,32 +139,32 @@ fn generer(livre: &Livre, g: &Gabarit) -> Resultat<Vec<u8>> {
                     .add_page_num(PageNum::new()),
             ),
         );
-    if g.manuscrit {
-        let entete = if livre.auteur.trim().is_empty() {
-            livre.titre.clone()
+    if t.manuscript {
+        let header = if book.author.trim().is_empty() {
+            book.title.clone()
         } else {
-            format!("{} — {}", livre.auteur.trim(), livre.titre)
+            format!("{} — {}", book.author.trim(), book.title)
         };
         docx = docx.first_header(Header::new()).header(
             Header::new().add_paragraph(
                 Paragraph::new()
                     .align(AlignmentType::Right)
-                    .add_run(Run::new().add_text(entete).size(20)),
+                    .add_run(Run::new().add_text(header).size(20)),
             ),
         );
     }
 
-    docx = page_de_titre(g, livre, docx);
+    docx = title_page(t, book, docx);
 
-    let paragraphe = |alinea: bool| {
+    let paragraph = |indented: bool| {
         Paragraph::new()
-            .align(g.alignement)
-            .line_spacing(espacement(g, 0, 0))
+            .align(t.alignment)
+            .line_spacing(spacing(t, 0, 0))
             .widow_control(true)
             .indent(
                 None,
-                Some(SpecialIndentType::FirstLine(if alinea {
-                    g.alinea
+                Some(SpecialIndentType::FirstLine(if indented {
+                    t.indent
                 } else {
                     0
                 })),
@@ -174,88 +173,83 @@ fn generer(livre: &Livre, g: &Gabarit) -> Resultat<Vec<u8>> {
             )
     };
 
-    for chapitre in &livre.chapitres {
-        let avant = if g.manuscrit { 1440 } else { 2268 };
+    for chapter in &book.chapters {
+        let before = if t.manuscript { 1440 } else { 2268 };
         docx = docx.add_paragraph(
             Paragraph::new()
                 .page_break_before(true)
                 .keep_next(true)
                 .outline_lvl(0)
                 .align(AlignmentType::Center)
-                .line_spacing(espacement(g, avant, 720))
+                .line_spacing(spacing(t, before, 720))
                 .add_run(
                     Run::new()
-                        .add_text(chapitre.titre.as_str())
-                        .size(g.taille + 10),
+                        .add_text(chapter.title.as_str())
+                        .size(t.size + 10),
                 ),
         );
         // Pas d'alinéa après un titre ou un séparateur.
-        let mut alinea = false;
-        for bloc in &chapitre.blocs {
-            match bloc {
-                Bloc::Paragraphe(s) => {
-                    docx = docx.add_paragraph(runs(paragraphe(alinea), s, None));
-                    alinea = true;
+        let mut indented = false;
+        for block in &chapter.blocks {
+            match block {
+                Block::Paragraph(s) => {
+                    docx = docx.add_paragraph(runs(paragraph(indented), s, None));
+                    indented = true;
                 }
-                Bloc::Separateur => {
-                    docx = docx.add_paragraph(
-                        texte_centre(g, "* * *", g.taille, 240, 240).keep_next(true),
-                    );
-                    alinea = false;
+                Block::Separator => {
+                    docx = docx
+                        .add_paragraph(centered_text(t, "* * *", t.size, 240, 240).keep_next(true));
+                    indented = false;
                 }
-                Bloc::Titre { niveau, segments } => {
-                    let taille = if *niveau <= 2 {
-                        g.taille + 4
-                    } else {
-                        g.taille + 2
-                    };
+                Block::Heading { level, segments } => {
+                    let size = if *level <= 2 { t.size + 4 } else { t.size + 2 };
                     let p = Paragraph::new()
                         .keep_next(true)
                         .align(AlignmentType::Center)
-                        .line_spacing(espacement(g, 360, 240));
+                        .line_spacing(spacing(t, 360, 240));
                     let s: Vec<Segment> = segments
                         .iter()
                         .cloned()
                         .map(|mut s| {
-                            s.gras = true;
+                            s.bold = true;
                             s
                         })
                         .collect();
-                    docx = docx.add_paragraph(runs(p, &s, Some(taille)));
-                    alinea = false;
+                    docx = docx.add_paragraph(runs(p, &s, Some(size)));
+                    indented = false;
                 }
-                Bloc::Citation(paragraphes) => {
-                    let dernier = paragraphes.len().saturating_sub(1);
-                    for (i, s) in paragraphes.iter().enumerate() {
+                Block::Quote(paragraphs) => {
+                    let last = paragraphs.len().saturating_sub(1);
+                    for (i, s) in paragraphs.iter().enumerate() {
                         let p = Paragraph::new()
-                            .align(g.alignement)
-                            .line_spacing(espacement(
-                                g,
+                            .align(t.alignment)
+                            .line_spacing(spacing(
+                                t,
                                 if i == 0 { 200 } else { 0 },
-                                if i == dernier { 200 } else { 0 },
+                                if i == last { 200 } else { 0 },
                             ))
-                            .indent(Some(g.alinea), None, Some(g.alinea), None);
+                            .indent(Some(t.indent), None, Some(t.indent), None);
                         docx = docx.add_paragraph(runs(p, s, None));
                     }
-                    alinea = false;
+                    indented = false;
                 }
             }
         }
     }
 
-    let mut tampon = Cursor::new(Vec::new());
+    let mut buffer = Cursor::new(Vec::new());
     docx.build()
-        .pack(&mut tampon)
-        .map_err(|e| Erreur::Invalide(format!("export DOCX impossible : {e}")))?;
-    Ok(tampon.into_inner())
+        .pack(&mut buffer)
+        .map_err(|e| Error::Invalid(format!("export DOCX impossible : {e}")))?;
+    Ok(buffer.into_inner())
 }
 
 /// DOCX mis en page comme un roman imprimé.
-pub(crate) fn roman(livre: &Livre) -> Resultat<Vec<u8>> {
-    generer(livre, &ROMAN)
+pub(crate) fn novel(book: &Book) -> Result<Vec<u8>> {
+    generate(book, &NOVEL)
 }
 
 /// DOCX aux normes des manuscrits soumis aux éditeurs.
-pub(crate) fn manuscrit(livre: &Livre) -> Resultat<Vec<u8>> {
-    generer(livre, &MANUSCRIT)
+pub(crate) fn manuscript(book: &Book) -> Result<Vec<u8>> {
+    generate(book, &MANUSCRIPT)
 }

@@ -1,41 +1,41 @@
 :root {
-  --police-texte: 'Iowan Old Style', 'Palatino Linotype', 'URW Palladio L', P052, Georgia, serif;
-  --police-interface: system-ui, -apple-system, 'Segoe UI', Cantarell, Ubuntu, sans-serif;
+  --font-text: 'Iowan Old Style', 'Palatino Linotype', 'URW Palladio L', P052, Georgia, serif;
+  --font-ui: system-ui, -apple-system, 'Segoe UI', Cantarell, Ubuntu, sans-serif;
 
-  --fond: #f4f1ea;
-  --fond-panneau: #efebe2;
-  --papier: #fbfaf6;
-  --encre: #2a2723;
-  --encre-pale: #857e72;
-  --bordure: #ddd6c8;
-  --survol: #e6e0d3;
+  --bg: #f4f1ea;
+  --bg-panel: #efebe2;
+  --paper: #fbfaf6;
+  --ink: #2a2723;
+  --ink-muted: #857e72;
+  --border: #ddd6c8;
+  --hover: #e6e0d3;
   --selection: #e0d6c2;
   --accent: #8a4b2f;
-  --erreur: #a33a2b;
-  --statut-brouillon: #c9bfae;
-  --statut-revoir: #d49a3a;
-  --statut-termine: #5f8a5a;
+  --error: #a33a2b;
+  --status-draft: #c9bfae;
+  --status-to-review: #d49a3a;
+  --status-done: #5f8a5a;
 
-  font-family: var(--police-interface);
+  font-family: var(--font-ui);
   font-size: 15px;
-  color: var(--encre);
-  background: var(--fond);
+  color: var(--ink);
+  background: var(--bg);
   -webkit-font-smoothing: antialiased;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --fond: #1d1c1a;
-    --fond-panneau: #232220;
-    --papier: #1a1917;
-    --encre: #e6e1d8;
-    --encre-pale: #9a9387;
-    --bordure: #34322e;
-    --survol: #2d2b28;
+    --bg: #1d1c1a;
+    --bg-panel: #232220;
+    --paper: #1a1917;
+    --ink: #e6e1d8;
+    --ink-muted: #9a9387;
+    --border: #34322e;
+    --hover: #2d2b28;
     --selection: #3a352d;
     --accent: #d99a73;
-    --erreur: #c0574a;
-    --statut-brouillon: #6b665d;
+    --error: #c0574a;
+    --status-draft: #6b665d;
   }
 }
 
@@ -56,56 +56,56 @@ textarea {
 }
 
 button {
-  background: var(--papier);
-  border: 1px solid var(--bordure);
+  background: var(--paper);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.4rem 0.8rem;
   cursor: pointer;
 }
 button:hover:not(:disabled) {
-  background: var(--survol);
+  background: var(--hover);
 }
 button:disabled {
   opacity: 0.5;
   cursor: default;
 }
-button.principal {
+button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: white;
 }
-button.principal:hover:not(:disabled) {
+button.primary:hover:not(:disabled) {
   background: var(--accent);
   filter: brightness(1.08);
 }
-button.lien {
+button.link {
   background: none;
   border: none;
   padding: 0;
   color: var(--accent);
 }
-button.lien:hover {
+button.link:hover {
   background: none;
   text-decoration: underline;
 }
-button.icone {
+button.icon {
   background: none;
   border: none;
   padding: 0 0.35rem;
-  color: var(--encre-pale);
+  color: var(--ink-muted);
   font-size: 1rem;
   line-height: 1;
 }
-button.icone:hover {
-  color: var(--encre);
+button.icon:hover {
+  color: var(--ink);
   background: none;
 }
 
 input,
 select,
 textarea {
-  background: var(--papier);
-  border: 1px solid var(--bordure);
+  background: var(--paper);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.4rem 0.6rem;
 }
@@ -118,20 +118,20 @@ textarea:focus {
 
 /* Texte du roman */
 .prose {
-  font-family: var(--police-texte);
+  font-family: var(--font-text);
   font-size: 1.15rem;
   line-height: 1.7;
   hyphens: auto;
 }
-.prose.texte-roman p {
+.prose.novel-text p {
   margin: 0;
   text-indent: 1.5em;
   text-align: justify;
 }
-.prose.texte-roman p:first-child,
-.prose.texte-roman hr + p,
-.prose.texte-roman h2 + p,
-.prose.texte-roman h3 + p {
+.prose.novel-text p:first-child,
+.prose.novel-text hr + p,
+.prose.novel-text h2 + p,
+.prose.novel-text h3 + p {
   text-indent: 0;
 }
 .prose hr {
@@ -141,7 +141,7 @@ textarea:focus {
 }
 .prose hr::after {
   content: '*\2003*\2003*';
-  color: var(--encre-pale);
+  color: var(--ink-muted);
 }
 .prose blockquote {
   margin: 1em 2em;

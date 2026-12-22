@@ -5,32 +5,32 @@
   import StarterKit from '@tiptap/starter-kit'
   import { Markdown } from '@tiptap/markdown'
   import Placeholder from '@tiptap/extension-placeholder'
-  import { TypographieFrancaise } from './typographie'
-  import { Fautes, Mentions } from './surlignage'
+  import { FrenchTypography } from './typography'
+  import { Issues, Mentions } from './highlighting'
 
   interface Props {
-    contenu: string
-    surChangement: (markdown: string) => void
-    surSelection?: (texte: string) => void
-    texteVide?: string
-    classe?: string
+    content: string
+    onChange: (markdown: string) => void
+    onSelect?: (text: string) => void
+    placeholder?: string
+    extraClass?: string
     /** Appelé une fois l'éditeur créé. */
-    surPret?: (editeur: Editor) => void
+    onReady?: (editor: Editor) => void
   }
   let {
-    contenu,
-    surChangement,
-    surSelection,
-    texteVide = 'Écrivez ici…',
-    classe = '',
-    surPret,
+    content,
+    onChange,
+    onSelect,
+    placeholder = 'Écrivez ici…',
+    extraClass = '',
+    onReady,
   }: Props = $props()
 
   let element: HTMLDivElement
-  let editeur: Editor | undefined
+  let editor: Editor | undefined
 
   onMount(() => {
-    editeur = new Editor({
+    editor = new Editor({
       element,
       extensions: [
         StarterKit.configure({
@@ -45,45 +45,45 @@
           heading: { levels: [2, 3] },
         }),
         Markdown,
-        Placeholder.configure({ placeholder: texteVide }),
-        TypographieFrancaise,
+        Placeholder.configure({ placeholder }),
+        FrenchTypography,
         Mentions,
-        Fautes,
+        Issues,
       ],
-      content: contenu,
+      content,
       contentType: 'markdown',
       editorProps: {
-        attributes: { class: `prose ${classe}`, spellcheck: 'true', lang: 'fr' },
+        attributes: { class: `prose ${extraClass}`, spellcheck: 'true', lang: 'fr' },
       },
-      onUpdate: ({ editor }) => surChangement(editor.getMarkdown()),
+      onUpdate: ({ editor }) => onChange(editor.getMarkdown()),
       onSelectionUpdate: ({ editor }) => {
         const { from, to } = editor.state.selection
-        surSelection?.(editor.state.doc.textBetween(from, to, '\n'))
+        onSelect?.(editor.state.doc.textBetween(from, to, '\n'))
       },
     })
-    surPret?.(editeur)
+    onReady?.(editor)
   })
 
-  onDestroy(() => editeur?.destroy())
+  onDestroy(() => editor?.destroy())
 
   export function focus() {
-    editeur?.commands.focus()
+    editor?.commands.focus()
   }
 </script>
 
-<div class="editeur" bind:this={element}></div>
+<div class="editor" bind:this={element}></div>
 
 <style>
-  .editeur {
+  .editor {
     height: 100%;
   }
-  .editeur :global(.tiptap) {
+  .editor :global(.tiptap) {
     outline: none;
     min-height: 100%;
   }
-  .editeur :global(.tiptap p.is-editor-empty:first-child::before) {
+  .editor :global(.tiptap p.is-editor-empty:first-child::before) {
     content: attr(data-placeholder);
-    color: var(--encre-pale);
+    color: var(--ink-muted);
     font-style: italic;
     float: left;
     height: 0;

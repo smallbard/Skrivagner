@@ -19,11 +19,11 @@ et faciles à versionner avec git :
 
 ```text
 MonRoman/
-  skrivagner.yaml             titre, auteur, plan (chapitres → scènes), catégories de fiches
-  recit/<scene>.md            une scène par fichier : en-tête YAML (titre, statut, résumé…) + texte
-  fiches/<catégorie>/<x>.md   une fiche par fichier : nom, alias, champs libres + notes
-  instantanes/<scene>/*.md    versions datées des scènes
-  corbeille/                  ce qui a été supprimé (rien n'est effacé définitivement)
+  skrivagner.yaml             titre, auteur, plan (chapitres → scènes), catégories de fiches (format 2)
+  scenes/<scene>.md           une scène par fichier : en-tête YAML (title, status, summary…) + texte
+  cards/<catégorie>/<x>.md    une fiche par fichier : name, aliases, champs libres + notes
+  snapshots/<scene>/*.md      versions datées des scènes
+  trash/                      ce qui a été supprimé (rien n'est effacé définitivement)
 ```
 
 ## Architecture
@@ -63,10 +63,10 @@ Au choix, dans les Réglages :
   `<think>` éventuel est retiré de la réponse.
 
 Les appels partent du backend Rust : les clés ne sont jamais exposées à l'interface.
-Les réglages sont dans `~/.config/app.skrivagner.editeur/reglages.json` (lisible par vous seul).
+Les réglages sont dans `~/.config/app.skrivagner.editeur/settings.json` (lisible par vous seul).
 
-Essai en ligne de commande : `cargo run -p skrivagner-core --example essai_ia -- local`
-(clé dans `SKRIVAGNER_CLE`).
+Essai en ligne de commande : `cargo run -p skrivagner-core --example try_ai -- local`
+(clé dans `SKRIVAGNER_KEY`).
 
 ## Grammalecte
 
@@ -86,8 +86,8 @@ cargo test -p skrivagner-core   # cœur Rust
 npm test                        # éditeur : Markdown, typographie, surlignage, fautes
 SKRIVAGNER_GRAMMALECTE_URL=http://127.0.0.1:8080 \
   cargo test -p skrivagner-core grammalecte -- --ignored   # contre un vrai serveur
-SKRIVAGNER_GRAMMALECTE_DOSSIER=~/.local/share/grammalecte \
-  cargo test -p skrivagner-core lancement -- --ignored     # lancement et arrêt complet
+SKRIVAGNER_GRAMMALECTE_DIR=~/.local/share/grammalecte \
+  cargo test -p skrivagner-core launch -- --ignored        # lancement et arrêt complet
 npm run check                   # types Svelte/TypeScript
 ```
 

@@ -1,14 +1,14 @@
 <script lang="ts">
   // Les éléments du roman présents dans la scène en cours.
-  import { api, differer } from './api'
-  import { etat, libelleType } from './etat.svelte'
+  import { api, debounce } from './api'
+  import { appState, typeLabel } from './state.svelte'
   import type { Mention } from './types'
 
   let mentions = $state<Mention[]>([])
 
-  const detecter = differer(async (texte: string) => {
+  const detect = debounce(async (text: string) => {
     try {
-      mentions = await api.mentions(texte)
+      mentions = await api.mentions(text)
     } catch {
       mentions = []
     }
@@ -16,27 +16,27 @@
 
   $effect(() => {
     // Recalcule quand le texte ou les fiches changent.
-    const texte = etat.scene?.texte ?? ''
-    void etat.fiches
-    detecter(texte)
+    const text = appState.scene?.text ?? ''
+    void appState.cards
+    detect(text)
   })
 </script>
 
 <section>
   <h2>Dans cette scène</h2>
-  {#if !etat.scene}
-    <p class="vide">—</p>
+  {#if !appState.scene}
+    <p class="empty">—</p>
   {:else if mentions.length === 0}
-    <p class="vide">Aucun élément repéré. Créez des fiches : leurs noms seront détectés dans le texte.</p>
+    <p class="empty">Aucun élément repéré. Créez des fiches : leurs noms seront détectés dans le texte.</p>
   {:else}
     <ul>
-      {#each mentions as m (m.type_fiche + m.id)}
+      {#each mentions as m (m.card_type + m.id)}
         <li>
-          <button class="lien" onclick={() => (etat.selection = { genre: 'fiche', type_fiche: m.type_fiche, id: m.id })}>
-            {m.nom}
+          <button class="link" onclick={() => (appState.selection = { kind: 'card', card_type: m.card_type, id: m.id })}>
+            {m.name}
           </button>
-          <span class="type">{libelleType(m.type_fiche)}</span>
-          <span class="nb">{m.occurrences}</span>
+          <span class="type">{typeLabel(m.card_type)}</span>
+          <span class="count">{m.occurrences}</span>
         </li>
       {/each}
     </ul>
@@ -48,7 +48,7 @@
     font-size: 0.8rem;
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    color: var(--encre-pale);
+    color: var(--ink-muted);
     margin: 0 0 0.6rem;
   }
   ul {
@@ -64,15 +64,15 @@
   }
   .type {
     font-size: 0.7rem;
-    color: var(--encre-pale);
+    color: var(--ink-muted);
     flex: 1;
   }
-  .nb {
+  .count {
     font-size: 0.75rem;
-    color: var(--encre-pale);
+    color: var(--ink-muted);
   }
-  .vide {
+  .empty {
     font-size: 0.75rem;
-    color: var(--encre-pale);
+    color: var(--ink-muted);
   }
 </style>

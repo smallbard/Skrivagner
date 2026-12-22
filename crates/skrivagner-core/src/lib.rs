@@ -3,17 +3,17 @@
 //!
 //! Cette crate ne dépend pas de Tauri, ce qui permet de la tester seule.
 
-pub mod erreur;
+pub mod ai;
+pub mod error;
 pub mod export;
 pub mod frontmatter;
 pub mod grammalecte;
-pub mod ia;
-pub mod instantanes;
 pub mod mentions;
-pub mod projet;
-pub mod reglages;
+pub mod project;
+pub mod settings;
+pub mod snapshots;
 pub mod stats;
-pub mod typographie;
+pub mod typography;
 
-pub use erreur::{Erreur, Resultat};
-pub use projet::Projet;
+pub use error::{Error, Result};
+pub use project::Project;

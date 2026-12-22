@@ -4,75 +4,76 @@ use serde::Serialize;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Un feuillet standard compte 1 500 signes, espaces comprises.
-pub const SIGNES_PAR_FEUILLET: usize = 1500;
+pub const CHARACTERS_PER_PAGE: usize = 1500;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
-pub struct Statistiques {
-    pub mots: usize,
+pub struct Stats {
+    pub words: usize,
     /// Signes espaces comprises (hors sauts de ligne).
-    pub signes: usize,
-    pub signes_sans_espaces: usize,
-    pub feuillets: f64,
-    pub paragraphes: usize,
+    pub characters: usize,
+    pub characters_no_spaces: usize,
+    /// Feuillets standard.
+    pub standard_pages: f64,
+    pub paragraphs: usize,
 }
 
-impl std::ops::Add for Statistiques {
+impl std::ops::Add for Stats {
     type Output = Self;
     fn add(self, o: Self) -> Self {
-        let signes = self.signes + o.signes;
+        let characters = self.characters + o.characters;
         Self {
-            mots: self.mots + o.mots,
-            signes,
-            signes_sans_espaces: self.signes_sans_espaces + o.signes_sans_espaces,
-            feuillets: signes as f64 / SIGNES_PAR_FEUILLET as f64,
-            paragraphes: self.paragraphes + o.paragraphes,
+            words: self.words + o.words,
+            characters,
+            characters_no_spaces: self.characters_no_spaces + o.characters_no_spaces,
+            standard_pages: characters as f64 / CHARACTERS_PER_PAGE as f64,
+            paragraphs: self.paragraphs + o.paragraphs,
         }
     }
 }
 
 /// Compte un texte Markdown en ignorant le balisage (`*`, `_`, titres…).
-pub fn compter(markdown: &str) -> Statistiques {
-    let texte = texte_brut(markdown);
-    let mut signes = 0;
-    let mut sans_espaces = 0;
-    let mut paragraphes = 0;
-    for ligne in texte.lines() {
-        if ligne.trim().is_empty() {
+pub fn count(markdown: &str) -> Stats {
+    let text = plain_text(markdown);
+    let mut characters = 0;
+    let mut no_spaces = 0;
+    let mut paragraphs = 0;
+    for line in text.lines() {
+        if line.trim().is_empty() {
             continue;
         }
-        paragraphes += 1;
-        for c in ligne.chars() {
-            signes += 1;
+        paragraphs += 1;
+        for c in line.chars() {
+            characters += 1;
             if !c.is_whitespace() {
-                sans_espaces += 1;
+                no_spaces += 1;
             }
         }
     }
-    Statistiques {
-        mots: texte.unicode_words().count(),
-        signes,
-        signes_sans_espaces: sans_espaces,
-        feuillets: signes as f64 / SIGNES_PAR_FEUILLET as f64,
-        paragraphes,
+    Stats {
+        words: text.unicode_words().count(),
+        characters,
+        characters_no_spaces: no_spaces,
+        standard_pages: characters as f64 / CHARACTERS_PER_PAGE as f64,
+        paragraphs,
     }
 }
 
 /// Retire le balisage Markdown courant pour ne garder que le texte lu.
-pub fn texte_brut(markdown: &str) -> String {
-    let mut sortie = String::with_capacity(markdown.len());
-    for ligne in markdown.lines() {
-        let l = ligne.trim_start();
+pub fn plain_text(markdown: &str) -> String {
+    let mut output = String::with_capacity(markdown.len());
+    for line in markdown.lines() {
+        let l = line.trim_start();
         let l = l.trim_start_matches('#').trim_start_matches('>');
         // Séparateur de scène (`***`, `---`) : pas du texte.
         if !l.is_empty() && l.chars().all(|c| matches!(c, '*' | '-' | '_' | ' ')) {
-            sortie.push('\n');
+            output.push('\n');
             continue;
         }
         let l = l.trim_start();
-        sortie.extend(l.chars().filter(|c| !matches!(c, '*' | '_' | '`' | '\\')));
-        sortie.push('\n');
+        output.extend(l.chars().filter(|c| !matches!(c, '*' | '_' | '`' | '\\')));
+        output.push('\n');
     }
-    sortie
+    output
 }
 
 #[cfg(test)]
@@ -80,20 +81,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn comptage() {
-        let s = compter("# Titre\n\nL’homme *marchait*.\n\n***\n\nIl s’arrêta.");
+    fn counting() {
+        let s = count("# Titre\n\nL’homme *marchait*.\n\n***\n\nIl s’arrêta.");
         // « L’homme » et « s’arrêta » comptent chacun pour un mot, comme dans les traitements de texte.
-        assert_eq!(s.mots, 5);
-        assert_eq!(s.paragraphes, 3);
+        assert_eq!(s.words, 5);
+        assert_eq!(s.paragraphs, 3);
         assert_eq!(
-            s.signes,
+            s.characters,
             "Titre".len() + "L’homme marchait.".chars().count() + "Il s’arrêta.".chars().count()
         );
     }
 
     #[test]
-    fn feuillets() {
-        let s = compter(&"a".repeat(3000));
-        assert_eq!(s.feuillets, 2.0);
+    fn standard_pages() {
+        let s = count(&"a".repeat(3000));
+        assert_eq!(s.standard_pages, 2.0);
     }
 }

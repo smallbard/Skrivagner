@@ -1,139 +1,139 @@
 <script lang="ts">
   import { api } from './lib/api'
-  import Accueil from './lib/Accueil.svelte'
+  import Home from './lib/Home.svelte'
   import Assistant from './lib/Assistant.svelte'
-  import EditeurFiche from './lib/EditeurFiche.svelte'
-  import EditeurScene from './lib/EditeurScene.svelte'
-  import Navigateur from './lib/Navigateur.svelte'
-  import Presences from './lib/Presences.svelte'
-  import Reglages from './lib/Reglages.svelte'
-  import VueChronologie from './lib/VueChronologie.svelte'
-  import VueTableau from './lib/VueTableau.svelte'
+  import CardEditor from './lib/CardEditor.svelte'
+  import SceneEditor from './lib/SceneEditor.svelte'
+  import Navigator from './lib/Navigator.svelte'
+  import Presence from './lib/Presence.svelte'
+  import SettingsDialog from './lib/SettingsDialog.svelte'
+  import TimelineView from './lib/TimelineView.svelte'
+  import BoardView from './lib/BoardView.svelte'
   import { save } from '@tauri-apps/plugin-dialog'
-  import { etat, formaterNombre, signalerErreur } from './lib/etat.svelte'
-  import type { FormatExport, InfosProjet, Vue } from './lib/types'
+  import { appState, formatNumber, reportError } from './lib/state.svelte'
+  import type { ExportFormat, ProjectInfo, View } from './lib/types'
 
-  let reglagesOuverts = $state(false)
-  let menuExport = $state(false)
-  let exportEnCours = $state('')
+  let settingsOpen = $state(false)
+  let exportMenu = $state(false)
+  let exportStatus = $state('')
 
-  api.lireReglages().then((r) => {
-    etat.reglages = r
-  }, signalerErreur)
+  api.readSettings().then((r) => {
+    appState.settings = r
+  }, reportError)
 
-  const VUES: [Vue, string][] = [
-    ['ecriture', 'Écriture'],
-    ['tableau', 'Tableau'],
-    ['chronologie', 'Chronologie'],
+  const VIEWS: [View, string][] = [
+    ['writing', 'Écriture'],
+    ['board', 'Tableau'],
+    ['timeline', 'Chronologie'],
   ]
 
-  const FORMATS: { format: FormatExport; libelle: string; extension: string; filtre: string }[] = [
-    { format: 'pdf', libelle: 'PDF (format roman)', extension: 'pdf', filtre: 'PDF' },
-    { format: 'epub', libelle: 'EPUB (liseuse)', extension: 'epub', filtre: 'EPUB' },
-    { format: 'docx', libelle: 'Word (mise en page roman)', extension: 'docx', filtre: 'Word' },
-    { format: 'manuscrit', libelle: 'Manuscrit pour éditeur (Word)', extension: 'docx', filtre: 'Word' },
-    { format: 'markdown', libelle: 'Markdown (un seul fichier)', extension: 'md', filtre: 'Markdown' },
+  const FORMATS: { format: ExportFormat; label: string; extension: string; filter: string }[] = [
+    { format: 'pdf', label: 'PDF (format roman)', extension: 'pdf', filter: 'PDF' },
+    { format: 'epub', label: 'EPUB (liseuse)', extension: 'epub', filter: 'EPUB' },
+    { format: 'docx', label: 'Word (mise en page roman)', extension: 'docx', filter: 'Word' },
+    { format: 'manuscript', label: 'Manuscrit pour éditeur (Word)', extension: 'docx', filter: 'Word' },
+    { format: 'markdown', label: 'Markdown (un seul fichier)', extension: 'md', filter: 'Markdown' },
   ]
 
-  async function exporter(f: (typeof FORMATS)[number]) {
-    menuExport = false
-    if (!etat.projet) return
-    const suffixe = f.format === 'manuscrit' ? ' - manuscrit' : ''
+  async function exportNovel(f: (typeof FORMATS)[number]) {
+    exportMenu = false
+    if (!appState.project) return
+    const suffix = f.format === 'manuscript' ? ' - manuscrit' : ''
     const destination = await save({
       title: 'Exporter le roman',
-      defaultPath: `${etat.projet.titre}${suffixe}.${f.extension}`,
-      filters: [{ name: f.filtre, extensions: [f.extension] }],
+      defaultPath: `${appState.project.title}${suffix}.${f.extension}`,
+      filters: [{ name: f.filter, extensions: [f.extension] }],
     })
     if (!destination) return
-    exportEnCours = `Export ${f.libelle}…`
+    exportStatus = `Export ${f.label}…`
     try {
-      await api.exporter(f.format, destination)
-      exportEnCours = `Exporté : ${destination}`
-      setTimeout(() => (exportEnCours = ''), 5000)
+      await api.exportNovel(f.format, destination)
+      exportStatus = `Exporté : ${destination}`
+      setTimeout(() => (exportStatus = ''), 5000)
     } catch (e) {
-      exportEnCours = ''
-      signalerErreur(e)
+      exportStatus = ''
+      reportError(e)
     }
   }
 
-  async function rafraichir() {
+  async function refresh() {
     try {
-      const [arbre, fiches, stats] = await Promise.all([
-        api.arbre(),
-        api.listerFiches(),
-        api.statistiquesRoman(),
+      const [tree, cards, stats] = await Promise.all([
+        api.tree(),
+        api.listCards(),
+        api.novelStats(),
       ])
-      etat.arbre = arbre
-      etat.fiches = fiches
-      etat.statsRoman = stats
+      appState.tree = tree
+      appState.cards = cards
+      appState.novelStats = stats
     } catch (e) {
-      signalerErreur(e)
+      reportError(e)
     }
   }
 
-  async function ouvert(p: InfosProjet) {
-    etat.projet = p
-    etat.selection = null
-    await rafraichir()
-    const premiere = etat.arbre.flatMap((c) => c.scenes)[0]
-    if (premiere) etat.selection = { genre: 'scene', id: premiere.id }
+  async function opened(p: ProjectInfo) {
+    appState.project = p
+    appState.selection = null
+    await refresh()
+    const first = appState.tree.flatMap((c) => c.scenes)[0]
+    if (first) appState.selection = { kind: 'scene', id: first.id }
   }
 
-  function fermer() {
-    etat.selection = null
-    etat.vue = 'ecriture'
-    etat.projet = null
+  function close() {
+    appState.selection = null
+    appState.view = 'writing'
+    appState.project = null
   }
 
-  const feuillets = (f: number) => f.toLocaleString('fr-FR', { maximumFractionDigits: 1 })
+  const pages = (f: number) => f.toLocaleString('fr-FR', { maximumFractionDigits: 1 })
 </script>
 
-{#if !etat.projet}
-  <Accueil surOuverture={ouvert} />
+{#if !appState.project}
+  <Home onOpen={opened} />
 {:else}
-  <div class="atelier">
-    <header class="entete">
-      <button class="lien" onclick={fermer} title="Revenir à l’accueil">←</button>
-      <strong>{etat.projet.titre}</strong>
-      {#if etat.projet.auteur}<span class="auteur">{etat.projet.auteur}</span>{/if}
-      <nav class="vues">
-        {#each VUES as [v, libelle] (v)}
-          <button class={{ actif: etat.vue === v }} onclick={() => (etat.vue = v)}>{libelle}</button>
+  <div class="workspace">
+    <header class="header">
+      <button class="link" onclick={close} title="Revenir à l’accueil">←</button>
+      <strong>{appState.project.title}</strong>
+      {#if appState.project.author}<span class="author">{appState.project.author}</span>{/if}
+      <nav class="views">
+        {#each VIEWS as [v, label] (v)}
+          <button class={{ active: appState.view === v }} onclick={() => (appState.view = v)}>{label}</button>
         {/each}
       </nav>
       <div class="menu">
-        <button onclick={() => (menuExport = !menuExport)}>Exporter ▾</button>
-        {#if menuExport}
-          <ul class="deroulant">
+        <button onclick={() => (exportMenu = !exportMenu)}>Exporter ▾</button>
+        {#if exportMenu}
+          <ul class="dropdown">
             {#each FORMATS as f (f.format)}
-              <li><button onclick={() => exporter(f)}>{f.libelle}</button></li>
+              <li><button onclick={() => exportNovel(f)}>{f.label}</button></li>
             {/each}
           </ul>
         {/if}
       </div>
-      <button onclick={() => (reglagesOuverts = true)} title="Réglages">Réglages</button>
+      <button onclick={() => (settingsOpen = true)} title="Réglages">Réglages</button>
     </header>
 
-    <aside class="gauche">
-      <Navigateur {rafraichir} />
+    <aside class="left">
+      <Navigator {refresh} />
     </aside>
 
-    <main class="centre">
-      {#if etat.vue === 'tableau'}
-        <VueTableau {rafraichir} />
-      {:else if etat.vue === 'chronologie'}
-        <VueChronologie />
-      {:else if etat.selection?.genre === 'scene'}
-        {#key etat.selection.id}
-          <EditeurScene id={etat.selection.id} {rafraichir} />
+    <main class="center">
+      {#if appState.view === 'board'}
+        <BoardView {refresh} />
+      {:else if appState.view === 'timeline'}
+        <TimelineView />
+      {:else if appState.selection?.kind === 'scene'}
+        {#key appState.selection.id}
+          <SceneEditor id={appState.selection.id} {refresh} />
         {/key}
-      {:else if etat.selection?.genre === 'fiche'}
-        {#key etat.selection.type_fiche + '/' + etat.selection.id}
-          <EditeurFiche typeFiche={etat.selection.type_fiche} id={etat.selection.id} {rafraichir} />
+      {:else if appState.selection?.kind === 'card'}
+        {#key appState.selection.card_type + '/' + appState.selection.id}
+          <CardEditor cardType={appState.selection.card_type} id={appState.selection.id} {refresh} />
         {/key}
       {:else}
-        <div class="invitation">
-          {#if etat.arbre.length === 0}
+        <div class="placeholder">
+          {#if appState.tree.length === 0}
             <p>Commencez par créer un chapitre dans la colonne de gauche.</p>
           {:else}
             <p>Choisissez une scène ou une fiche.</p>
@@ -142,76 +142,76 @@
       {/if}
     </main>
 
-    <aside class="droite">
-      <Presences />
+    <aside class="right">
+      <Presence />
       <Assistant />
     </aside>
 
-    <footer class="pied">
-      {#if etat.statsScene}
-        <span>Scène : {formaterNombre(etat.statsScene.mots)} mots · {formaterNombre(etat.statsScene.signes)} signes · {feuillets(etat.statsScene.feuillets)} feuillets</span>
+    <footer class="footer">
+      {#if appState.sceneStats}
+        <span>Scène : {formatNumber(appState.sceneStats.words)} mots · {formatNumber(appState.sceneStats.characters)} signes · {pages(appState.sceneStats.standard_pages)} feuillets</span>
       {/if}
-      {#if exportEnCours}<span>{exportEnCours}</span>{/if}
-      {#if etat.statsRoman}
-        <span class="total">Roman : {formaterNombre(etat.statsRoman.mots)} mots · {feuillets(etat.statsRoman.feuillets)} feuillets</span>
+      {#if exportStatus}<span>{exportStatus}</span>{/if}
+      {#if appState.novelStats}
+        <span class="total">Roman : {formatNumber(appState.novelStats.words)} mots · {pages(appState.novelStats.standard_pages)} feuillets</span>
       {/if}
     </footer>
   </div>
 {/if}
 
-{#if reglagesOuverts}
-  <Reglages fermer={() => (reglagesOuverts = false)} />
+{#if settingsOpen}
+  <SettingsDialog close={() => (settingsOpen = false)} />
 {/if}
 
-{#if etat.erreur}
-  <div class="alerte" role="alert">{etat.erreur}</div>
+{#if appState.error}
+  <div class="alert" role="alert">{appState.error}</div>
 {/if}
 
 <style>
-  .atelier {
+  .workspace {
     display: grid;
     grid-template-columns: 260px 1fr 320px;
     grid-template-rows: auto 1fr auto;
     grid-template-areas:
-      'entete entete entete'
-      'gauche centre droite'
-      'pied pied pied';
+      'header header header'
+      'left center right'
+      'footer footer footer';
     height: 100vh;
   }
-  .entete {
-    grid-area: entete;
+  .header {
+    grid-area: header;
     display: flex;
     align-items: center;
     gap: 0.8rem;
     padding: 0.5rem 1rem;
-    border-bottom: 1px solid var(--bordure);
-    background: var(--fond-panneau);
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-panel);
   }
-  .entete strong {
-    font-family: var(--police-texte);
+  .header strong {
+    font-family: var(--font-text);
     font-weight: 600;
   }
-  .auteur {
-    color: var(--encre-pale);
+  .author {
+    color: var(--ink-muted);
     font-size: 0.85rem;
   }
-  .vues {
+  .views {
     margin-left: auto;
     display: flex;
-    border: 1px solid var(--bordure);
+    border: 1px solid var(--border);
     border-radius: 6px;
     overflow: hidden;
   }
-  .vues button {
+  .views button {
     border: none;
     border-radius: 0;
     padding: 0.25rem 0.8rem;
     font-size: 0.85rem;
   }
-  .vues button.actif {
+  .views button.active {
     background: var(--selection);
   }
-  .entete > button,
+  .header > button,
   .menu > button {
     font-size: 0.85rem;
     padding: 0.25rem 0.7rem;
@@ -219,7 +219,7 @@
   .menu {
     position: relative;
   }
-  .deroulant {
+  .dropdown {
     position: absolute;
     right: 0;
     top: calc(100% + 4px);
@@ -227,67 +227,67 @@
     list-style: none;
     margin: 0;
     padding: 0.3rem;
-    background: var(--papier);
-    border: 1px solid var(--bordure);
+    background: var(--paper);
+    border: 1px solid var(--border);
     border-radius: 8px;
     box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
     min-width: 240px;
   }
-  .deroulant button {
+  .dropdown button {
     width: 100%;
     text-align: left;
     border: none;
     background: none;
   }
-  .deroulant button:hover {
-    background: var(--survol);
+  .dropdown button:hover {
+    background: var(--hover);
   }
-  .gauche {
-    grid-area: gauche;
+  .left {
+    grid-area: left;
     min-height: 0;
   }
-  .centre {
-    grid-area: centre;
+  .center {
+    grid-area: center;
     overflow-y: auto;
-    background: var(--papier);
+    background: var(--paper);
   }
-  .droite {
-    grid-area: droite;
+  .right {
+    grid-area: right;
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
     padding: 1rem;
-    border-left: 1px solid var(--bordure);
-    background: var(--fond-panneau);
+    border-left: 1px solid var(--border);
+    background: var(--bg-panel);
     min-height: 0;
   }
-  .pied {
-    grid-area: pied;
+  .footer {
+    grid-area: footer;
     display: flex;
     gap: 2rem;
     padding: 0.35rem 1rem;
     font-size: 0.75rem;
-    color: var(--encre-pale);
-    border-top: 1px solid var(--bordure);
-    background: var(--fond-panneau);
+    color: var(--ink-muted);
+    border-top: 1px solid var(--border);
+    background: var(--bg-panel);
   }
   .total {
     margin-left: auto;
   }
-  .invitation {
+  .placeholder {
     display: grid;
     place-items: center;
     height: 100%;
-    color: var(--encre-pale);
-    font-family: var(--police-texte);
+    color: var(--ink-muted);
+    font-family: var(--font-text);
     font-style: italic;
   }
-  .alerte {
+  .alert {
     position: fixed;
     bottom: 2.5rem;
     left: 50%;
     transform: translateX(-50%);
-    background: var(--erreur);
+    background: var(--error);
     color: white;
     padding: 0.6rem 1.2rem;
     border-radius: 8px;
