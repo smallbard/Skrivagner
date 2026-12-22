@@ -138,6 +138,36 @@
     {#if !word}
       <p class="empty">Sélectionnez un mot dans le texte, ou tapez-le ci-dessus puis Entrée.</p>
     {:else}
+      <h3>Synonymes</h3>
+      {#if synonymsError}
+        <p class="error">{synonymsError}</p>
+        {#if !appState.settings?.grammalecte.folder}
+          <button onclick={openSettings}>Ouvrir les Réglages</button>
+        {/if}
+      {:else if synonymsLoading && !synonyms}
+        <p class="empty">Recherche…</p>
+      {:else if synonyms && synonyms.groups.length === 0}
+        <p class="empty">Aucun synonyme connu pour « {word} ».</p>
+      {:else if synonyms}
+        {#each synonyms.groups as group, i (i)}
+          <div class="group">
+            <p class="category">
+              {group.category}{#if !sameWord(group.lemma, word)}<span class="of"> — {group.lemma}</span>{/if}
+            </p>
+            <ul>
+              {#each group.words as synonym, k (k)}
+                <li>
+                  <button class="synonym" title="Remplacer « {word} » par « {synonym} »" onclick={() => replace(synonym)}>
+                    {synonym}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/each}
+        {#if hint}<p class="hint">{hint}</p>{/if}
+      {/if}
+
       <h3>Définitions</h3>
       {#if appState.dictionary && !appState.dictionary.installed}
         <p class="empty">Le Wiktionnaire n’est pas installé sur cet ordinateur.</p>
@@ -183,40 +213,10 @@
           </article>
         {/each}
       {/if}
-
-      <h3>Synonymes</h3>
-      {#if synonymsError}
-        <p class="error">{synonymsError}</p>
-        {#if !appState.settings?.grammalecte.folder}
-          <button onclick={openSettings}>Ouvrir les Réglages</button>
-        {/if}
-      {:else if synonymsLoading && !synonyms}
-        <p class="empty">Recherche…</p>
-      {:else if synonyms && synonyms.groups.length === 0}
-        <p class="empty">Aucun synonyme connu pour « {word} ».</p>
-      {:else if synonyms}
-        {#each synonyms.groups as group, i (i)}
-          <div class="group">
-            <p class="category">
-              {group.category}{#if !sameWord(group.lemma, word)}<span class="of"> — {group.lemma}</span>{/if}
-            </p>
-            <ul>
-              {#each group.words as synonym, k (k)}
-                <li>
-                  <button class="synonym" title="Remplacer « {word} » par « {synonym} »" onclick={() => replace(synonym)}>
-                    {synonym}
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          </div>
-        {/each}
-        {#if hint}<p class="hint">{hint}</p>{/if}
-      {/if}
     {/if}
   </div>
 
-  <p class="license">Définitions : Wiktionnaire (CC BY-SA), extraction kaikki.org · Synonymes : Grammalecte</p>
+  <p class="license">Synonymes : Grammalecte · Définitions : Wiktionnaire (CC BY-SA), extraction kaikki.org</p>
 </section>
 
 <style>
