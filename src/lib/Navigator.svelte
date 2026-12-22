@@ -159,7 +159,10 @@
               <li
                 class={{ selected: isSelected(scene.id) }}
                 draggable="true"
-                ondragstart={() => (dragged = scene.id)}
+                ondragstart={(ev) => {
+                  dragged = scene.id
+                  ev.dataTransfer?.setData('text/plain', scene.id)
+                }}
                 ondragover={(e) => e.preventDefault()}
                 ondrop={(e) => {
                   e.stopPropagation()

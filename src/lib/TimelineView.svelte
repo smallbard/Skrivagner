@@ -61,6 +61,30 @@
     save(list)
   }
 
+  function start(ev: DragEvent, key: string) {
+    dragged = key
+    ev.dataTransfer?.setData('text/plain', key)
+  }
+
+  function end() {
+    dragged = null
+    target = null
+  }
+
+  // Alternatives au glisser-déposer : placer en fin de ligne, monter, descendre.
+  function place(key: string) {
+    save([...(appState.project?.timeline ?? []), key])
+  }
+
+  function move(key: string, delta: -1 | 1) {
+    const list = [...(appState.project?.timeline ?? [])]
+    const i = list.indexOf(key)
+    const j = i + delta
+    if (i < 0 || j < 0 || j >= list.length) return
+    ;[list[i], list[j]] = [list[j], list[i]]
+    save(list)
+  }
+
   function remove(key: string) {
     save((appState.project?.timeline ?? []).filter((c) => c !== key))
   }
@@ -84,7 +108,8 @@
         class={['item', e.kind, { before: target === i }]}
         role="listitem"
         draggable="true"
-        ondragstart={() => (dragged = e.key)}
+        ondragstart={(ev) => start(ev, e.key)}
+        ondragend={end}
         ondragover={(ev) => {
           ev.preventDefault()
           target = i
@@ -101,10 +126,14 @@
             <span class="info">Événement</span>
           {/if}
         </div>
-        <button class="icon" title="Retirer de la chronologie" onclick={() => remove(e.key)}>×</button>
+        <div class="actions">
+          <button class="icon" title="Plus tôt dans l’histoire" disabled={i === 0} onclick={() => move(e.key, -1)}>↑</button>
+          <button class="icon" title="Plus tard dans l’histoire" disabled={i === line.length - 1} onclick={() => move(e.key, 1)}>↓</button>
+          <button class="icon" title="Retirer de la chronologie" onclick={() => remove(e.key)}>×</button>
+        </div>
       </div>
     {:else}
-      <p class="empty">Glissez ici les scènes et les événements, dans l’ordre où ils se produisent.</p>
+      <p class="empty">Glissez ici les scènes et les événements (ou cliquez sur « + »), dans l’ordre où ils se produisent.</p>
     {/each}
     <div class={['end', { before: target === line.length }]} role="presentation" ondragover={(ev) => { ev.preventDefault(); target = line.length }}></div>
   </section>
@@ -112,9 +141,19 @@
   <aside class="unplaced">
     <h3>À placer</h3>
     {#each unplaced as e (e.key)}
-      <div class="card {e.kind}" role="listitem" draggable="true" ondragstart={() => (dragged = e.key)} ondblclick={() => open(e)}>
-        <strong>{e.title}</strong>
-        <span class="info">{e.kind === 'scene' ? `n°${e.reading} · ${e.chapter}` : 'Événement (fiche)'}</span>
+      <div
+        class="card {e.kind}"
+        role="listitem"
+        draggable="true"
+        ondragstart={(ev) => start(ev, e.key)}
+        ondragend={end}
+        ondblclick={() => open(e)}
+      >
+        <div class="content">
+          <strong>{e.title}</strong>
+          <span class="info">{e.kind === 'scene' ? `n°${e.reading} · ${e.chapter}` : 'Événement (fiche)'}</span>
+        </div>
+        <button class="icon" title="Placer à la fin de la chronologie" onclick={() => place(e.key)}>+</button>
       </div>
     {:else}
       <p class="empty">Tout est placé.</p>
@@ -199,9 +238,14 @@
     flex-direction: column;
     gap: 0.4rem;
   }
+  .actions {
+    display: flex;
+    gap: 0.1rem;
+  }
   .card {
     display: flex;
-    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.4rem;
     background: var(--paper);
     border: 1px solid var(--border);
     border-radius: 6px;

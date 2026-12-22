@@ -48,7 +48,10 @@
           class={['card', s.status, { before: target?.chapter === chapter.id && target.index === i }]}
           role="listitem"
           draggable="true"
-          ondragstart={() => (dragged = s.id)}
+          ondragstart={(ev) => {
+            dragged = s.id
+            ev.dataTransfer?.setData('text/plain', s.id)
+          }}
           ondragend={() => (target = null)}
           ondragover={(e) => {
             e.preventDefault()
