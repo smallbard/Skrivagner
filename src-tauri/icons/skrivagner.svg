@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="fond" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#34508f"/>
+      <stop offset="1" stop-color="#16213f"/>
+    </linearGradient>
+    <linearGradient id="plume" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f6ecd2"/>
+      <stop offset="0.5" stop-color="#fffaf0"/>
+      <stop offset="1" stop-color="#e2d3ac"/>
+    </linearGradient>
+    <linearGradient id="or" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d9a441"/>
+      <stop offset="0.5" stop-color="#f3cd72"/>
+      <stop offset="1" stop-color="#b9832a"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#fond)"/>
+  <!-- trait d'encre -->
+  <path d="M232 790 C 330 700, 420 860, 520 770 S 700 700, 790 760"
+        fill="none" stroke="#f3cd72" stroke-width="30" stroke-linecap="round" opacity="0.9"/>
+  <g transform="rotate(38 512 470)">
+    <!-- bague dorée -->
+    <rect x="404" y="150" width="216" height="96" rx="22" fill="url(#or)"/>
+    <!-- plume -->
+    <path d="M512 800 L392 548 Q372 462 428 398 L428 246 L596 246 L596 398 Q652 462 632 548 Z"
+          fill="url(#plume)" stroke="#c9b37e" stroke-width="10" stroke-linejoin="round"/>
+    <line x1="512" y1="790" x2="512" y2="560" stroke="#16213f" stroke-width="14" stroke-linecap="round"/>
+    <circle cx="512" cy="530" r="30" fill="#16213f"/>
+  </g>
+</svg>
