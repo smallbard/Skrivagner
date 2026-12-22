@@ -48,6 +48,8 @@ pub struct Faute {
 pub struct Grammalecte {
     http: reqwest::Client,
     url: String,
+    /// Mots (en minuscules) à ne jamais signaler comme inconnus : noms des personnages, lieux…
+    ignores: std::collections::HashSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -106,7 +108,18 @@ impl Grammalecte {
             .timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| Erreur::Invalide(e.to_string()))?;
-        Ok(Self { http, url })
+        Ok(Self {
+            http,
+            url,
+            ignores: Default::default(),
+        })
+    }
+
+    /// Ne signale plus ces mots comme fautes d'orthographe (la casse est ignorée).
+    pub fn ignorer(mut self, mots: impl IntoIterator<Item = String>) -> Self {
+        self.ignores
+            .extend(mots.into_iter().map(|m| m.to_lowercase()));
+        self
     }
 
     pub async fn sonder(&self) -> Resultat<()> {
@@ -142,6 +155,10 @@ impl Grammalecte {
             .await
             .map_err(erreur_transport)?;
         let mut fautes = analyser(&corps, paragraphes)?;
+        // Ici, `message` contient encore le mot inconnu.
+        fautes.retain(|f| {
+            f.genre != GenreFaute::Orthographe || !self.ignores.contains(&f.message.to_lowercase())
+        });
 
         // Suggestions orthographiques, mot par mot (avec un cache pour les répétitions).
         let mut cache: std::collections::HashMap<String, Vec<String>> = Default::default();
@@ -378,6 +395,28 @@ mod tests {
             "typographie correcte signalée à tort"
         );
         assert!(fautes.iter().any(|f| f.genre == GenreFaute::Orthographe));
+    }
+
+    /// Les noms des fiches ne sont pas signalés, mais une vraie coquille l'est toujours.
+    #[tokio::test]
+    #[ignore]
+    async fn noms_ignores() {
+        let url = std::env::var("SKRIVAGNER_GRAMMALECTE_URL").expect("SKRIVAGNER_GRAMMALECTE_URL");
+        let p = vec!["Soazig et Okafor quittèrent Kêr-Is sans instrumetns.".to_string()];
+        let brut = Grammalecte::nouveau(&url)
+            .unwrap()
+            .verifier(&p)
+            .await
+            .unwrap();
+        assert!(brut.iter().any(|f| f.message.contains("Soazig")));
+        let fautes = Grammalecte::nouveau(&url)
+            .unwrap()
+            .ignorer(["Soazig", "okafor", "Kêr-Is"].map(String::from))
+            .verifier(&p)
+            .await
+            .unwrap();
+        let mots: Vec<&str> = fautes.iter().map(|f| f.message.as_str()).collect();
+        assert_eq!(mots, ["Mot inconnu : « instrumetns »"], "{mots:?}");
     }
 
     /// Lance le serveur depuis son dossier d'installation, attend qu'il réponde,

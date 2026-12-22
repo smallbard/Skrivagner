@@ -295,8 +295,13 @@ async fn verifier_grammaire(etat: State<'_, Etat>, paragraphes: Vec<String>) -> 
     if !reglages.actif {
         return Ok(Vec::new());
     }
+    // Les noms du roman (personnages, lieux, lexique…) ne sont pas des fautes.
+    let noms = etat
+        .avec(|p| Ok(mentions::vocabulaire(&p.fiches()?)))
+        .unwrap_or_default();
     Grammalecte::nouveau(&reglages.url)
         .map_err(|e| e.to_string())?
+        .ignorer(noms)
         .verifier(&paragraphes)
         .await
         .map_err(|e| e.to_string())

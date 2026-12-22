@@ -40,6 +40,35 @@ pub fn detecter(texte: &str, fiches: &[Fiche]) -> Vec<Mention> {
     mentions
 }
 
+/// Les mots qui composent les noms et alias des fiches (« Soazig », « Tanguy », « Kêr-Is »,
+/// « Anjela » pour « carnet d’Anjela »…), en minuscules : un correcteur ne doit pas les
+/// signaler comme mots inconnus.
+pub fn vocabulaire(fiches: &[Fiche]) -> std::collections::HashSet<String> {
+    let mut mots = std::collections::HashSet::new();
+    let noms = fiches
+        .iter()
+        .flat_map(|f| std::iter::once(&f.meta.nom).chain(&f.meta.alias));
+    for nom in noms {
+        for mot in nom.split(|c: char| c.is_whitespace() || c == '\'' || c == '’') {
+            let mot = mot.trim_matches(|c: char| !c.is_alphanumeric());
+            // Les élisions (« d’ », « l’ ») ne sont pas des noms.
+            if mot.chars().count() < 2 {
+                continue;
+            }
+            mots.insert(mot.to_lowercase());
+            // « Kêr-Is » peut aussi être découpé par le correcteur.
+            if mot.contains('-') {
+                mots.extend(
+                    mot.split('-')
+                        .filter(|m| m.chars().count() >= 2)
+                        .map(str::to_lowercase),
+                );
+            }
+        }
+    }
+    mots
+}
+
 fn compter_noms(texte: &str, noms: &[&str]) -> usize {
     let mut couvert = vec![false; texte.len()];
     let mut total = 0;
@@ -103,5 +132,20 @@ mod tests {
     fn apres_apostrophe() {
         let m = detecter("La maison d’Arthur.", &[fiche("a", "Arthur", &[])]);
         assert_eq!(m[0].occurrences, 1);
+    }
+
+    #[test]
+    fn vocabulaire_des_fiches() {
+        let v = vocabulaire(&[
+            fiche("s", "Soazig Tanguy", &["Zig"]),
+            fiche("k", "Kêr-Is", &[]),
+            fiche("c", "carnet d’Anjela", &["le carnet"]),
+        ]);
+        for mot in [
+            "soazig", "tanguy", "zig", "kêr-is", "kêr", "is", "anjela", "carnet",
+        ] {
+            assert!(v.contains(mot), "{mot} manque");
+        }
+        assert!(!v.contains("d"));
     }
 }
