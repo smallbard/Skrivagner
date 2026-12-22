@@ -153,15 +153,50 @@ pub struct Scene {
 // Fiches
 // ---------------------------------------------------------------------------
 
+/// Métadonnées d'une fiche, telles que l'interface les reçoit et les renvoie :
+/// `{ nom, alias, champs: { … } }`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct MetaFiche {
     pub nom: String,
     /// Autres noms sous lesquels l'élément apparaît dans le texte (surnoms, titres…).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub alias: Vec<String>,
-    /// Champs libres. Les valeurs YAML qui ne sont pas du texte sont converties à la lecture.
-    #[serde(default, flatten, deserialize_with = "champs_en_texte")]
+    /// Champs libres (rôle, âge, description…).
+    #[serde(default)]
     pub champs: BTreeMap<String, String>,
+}
+
+/// En-tête YAML d'une fiche sur disque : les champs libres y sont à plat, à côté du nom
+/// (`rôle: …` plutôt que `champs: { rôle: … }`), pour rester lisibles à la main.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct EnteteFiche {
+    #[serde(default)]
+    nom: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    alias: Vec<String>,
+    /// Les valeurs YAML qui ne sont pas du texte sont converties à la lecture.
+    #[serde(default, flatten, deserialize_with = "champs_en_texte")]
+    champs: BTreeMap<String, String>,
+}
+
+impl From<EnteteFiche> for MetaFiche {
+    fn from(e: EnteteFiche) -> Self {
+        MetaFiche {
+            nom: e.nom,
+            alias: e.alias,
+            champs: e.champs,
+        }
+    }
+}
+
+impl From<&MetaFiche> for EnteteFiche {
+    fn from(m: &MetaFiche) -> Self {
+        EnteteFiche {
+            nom: m.nom.clone(),
+            alias: m.alias.clone(),
+            champs: m.champs.clone(),
+        }
+    }
 }
 
 fn champs_en_texte<'de, D>(d: D) -> Result<BTreeMap<String, String>, D::Error>
@@ -550,7 +585,8 @@ impl Projet {
     pub fn lire_fiche(&self, type_fiche: &str, id: &str) -> Resultat<Fiche> {
         let chemin = self.chemin_fiche(type_fiche, id)?;
         let contenu = fs::read_to_string(&chemin).chemin(&chemin)?;
-        let (mut meta, notes) = frontmatter::lire::<MetaFiche>(&contenu, &chemin)?;
+        let (entete, notes) = frontmatter::lire::<EnteteFiche>(&contenu, &chemin)?;
+        let mut meta = MetaFiche::from(entete);
         if meta.nom.is_empty() {
             meta.nom = id.into();
         }
@@ -567,7 +603,7 @@ impl Projet {
         if let Some(d) = chemin.parent() {
             fs::create_dir_all(d).chemin(d)?;
         }
-        let contenu = frontmatter::ecrire(&fiche.meta, &fiche.notes)?;
+        let contenu = frontmatter::ecrire(&EnteteFiche::from(&fiche.meta), &fiche.notes)?;
         ecrire_atomique(&chemin, &contenu)
     }
 
@@ -705,6 +741,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = Projet::creer(dir.path(), "Les Misérables", "Victor Hugo").unwrap();
         (dir, p)
+    }
+
+    /// Le JSON envoyé à l'interface garde les champs groupés dans `meta.champs`
+    /// (sur disque, ils sont à plat dans l'en-tête YAML), et l'aller-retour est fidèle.
+    #[test]
+    fn fiche_en_json() {
+        let (_dir, p) = projet();
+        let f = p.creer_fiche("personnages", "Cosette").unwrap();
+        let json = serde_json::to_value(&f).unwrap();
+        assert!(json["meta"]["champs"].is_object(), "{json}");
+        assert_eq!(json["meta"]["champs"]["rôle"], "");
+        let relue: Fiche = serde_json::from_value(json).unwrap();
+        assert_eq!(relue, f);
     }
 
     #[test]
